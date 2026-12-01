@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(TubForgeUnified VERSION 1.3.0 LANGUAGES C CXX)
+project(TubForgeUnified VERSION 0.1.5 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -55,6 +55,8 @@ target_sources(TubForge
     PRIVATE
         Source/PluginProcessor.cpp
         Source/PluginEditor.cpp
+        Source/gate/SmartGatePanel.cpp
+        Source/tuner/TunerStrip.cpp
 )
 
 target_include_directories(TubForge
@@ -88,7 +90,8 @@ target_link_libraries(TubForge
 
 # Offline bench of the REAL plugin processor (CPU use + output for null tests against the engine)
 juce_add_console_app(TubForgeBench PRODUCT_NAME "TubForgeBench")
-target_sources(TubForgeBench PRIVATE Tools/BenchMain.cpp Tools/UiTest.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp)
+target_sources(TubForgeBench PRIVATE Tools/BenchMain.cpp Tools/UiTest.cpp Tools/GateTest.cpp Tools/GateBenchEntry.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp
+    Source/gate/SmartGatePanel.cpp Source/tuner/TunerStrip.cpp)
 target_include_directories(TubForgeBench PRIVATE Source)
 target_compile_definitions(TubForgeBench PRIVATE
     JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_DISPLAY_SPLASH_SCREEN=0 JUCE_MODAL_LOOPS_PERMITTED=1
@@ -97,3 +100,28 @@ target_compile_definitions(TubForgeBench PRIVATE
     JucePlugin_IsMidiEffect=0 JucePlugin_EditorRequiresKeyboardFocus=0 JucePlugin_Build_Standalone=0)
 target_link_libraries(TubForgeBench PRIVATE juce::juce_audio_utils juce::juce_dsp
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags)
+
+# TubeForge Gate: the Smart Gate as a plugin of its own, to put in front of any amp
+juce_add_plugin(TubeForgeGate
+    COMPANY_NAME "TubeForge Audio"
+    BUNDLE_ID "com.tubeforge.gate"
+    IS_SYNTH FALSE
+    NEEDS_MIDI_INPUT FALSE
+    NEEDS_MIDI_OUTPUT FALSE
+    IS_MIDI_EFFECT FALSE
+    EDITOR_WANTS_KEYBOARD_FOCUS FALSE
+    COPY_PLUGIN_AFTER_BUILD FALSE
+    PLUGIN_MANUFACTURER_CODE Tbfg
+    PLUGIN_CODE TfGt
+    FORMATS ${TUBFORGE_FORMATS}
+    PRODUCT_NAME "TubeForge Gate"
+    PLUGIN_NAME "TubeForge Gate"
+    VST3_CATEGORIES "Fx" "Dynamics"
+)
+target_sources(TubeForgeGate PRIVATE Source/gate/GatePlugin.cpp Source/gate/SmartGatePanel.cpp)
+target_include_directories(TubeForgeGate PRIVATE Source)
+target_compile_definitions(TubeForgeGate PUBLIC
+    JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_DISPLAY_SPLASH_SCREEN=0)
+target_link_libraries(TubeForgeGate
+    PRIVATE juce::juce_audio_utils
+    PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags juce::juce_recommended_warning_flags)

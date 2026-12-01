@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "gate/SmartGateParams.h"
 
 #include <cmath>
 #include <numeric>
@@ -49,6 +50,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout TubForgeAudioProcessor::crea
         juce::ParameterID("outputDb", 1), "Output", juce::NormalisableRange<float>(-24.0f, 12.0f, 0.1f), 0.0f));
     params.push_back(std::make_unique<juce::AudioParameterBool>(
         juce::ParameterID("cabEnabled", 1), "Cab IR", true));
+    tubforge::gateparams::add(params, false);          // Gate tab, off by default
 
     return { params.begin(), params.end() };
 }
@@ -57,6 +59,7 @@ void TubForgeAudioProcessor::prepareToPlay(double sampleRate, int /*samplesPerBl
 {
     currentSampleRate_ = (sampleRate > 8000.0) ? sampleRate : 44100.0;
     ampEngine_.prepare(currentSampleRate_);
+    smartGate_.prepare(currentSampleRate_);
     {
         std::lock_guard<std::mutex> lock(profileMutex_);
         tubforge::fitCabToRate(activeProfile_, currentSampleRate_);     // matched cabinet rebuilt for the host's rate
@@ -118,6 +121,7 @@ void TubForgeAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
     ctrl.outputDb = apvts.getRawParameterValue("outputDb")->load();
     ctrl.cabEnabled = apvts.getRawParameterValue("cabEnabled")->load() > 0.5f;
     ampEngine_.setUserControls(ctrl);
+    smartGate_.setParams(tubforge::gateparams::read(apvts));
 
     const int numSamples = buffer.getNumSamples();
     const int numInCh = getTotalNumInputChannels();
@@ -169,6 +173,8 @@ void TubForgeAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
         sourceGone = true; pvFadingOut_ = true; pvNextKind_ = kPreviewNone;
     }
 
+    uint32_t tw = tunerWrite_.load(std::memory_order_relaxed);   // tuner: the DI goes into its ring as it comes in
+
     if (pvKind_ == kPreviewNone)
     {
     // ---- no preview: exactly the v1.2 signal path
@@ -185,8 +191,9 @@ void TubForgeAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
 
         if (recording && recPos < recCap)
             recBuffer_[recPos++] = di;
+        tunerRing_[tw++ & (kTunerRing - 1)] = di;
 
-        const float wet = ampEngine_.processSample(di);
+        const float wet = ampEngine_.processSample(smartGate_.processSample(di));     // gate off = di unchanged
         outPeak = std::max(outPeak, std::abs(wet));
 
         if (outL != nullptr) outL[i] = wet;
@@ -227,8 +234,9 @@ void TubForgeAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
         const float g = pvGain_;
         const float di = (pvKind_ == kPreviewDi) ? live + g * (pl - live) : live;
         inPeak = std::max(inPeak, std::abs(di));
+        tunerRing_[tw++ & (kTunerRing - 1)] = di;
 
-        const float wet = ampEngine_.processSample(di);
+        const float wet = ampEngine_.processSample(smartGate_.processSample(di));
         float oL = wet, oR = wet;
         if (pvKind_ == kPreviewSong) { oL = wet + g * (pl - wet); oR = wet + g * (pr - wet); }
         outPeak = std::max(outPeak, std::max(std::abs(oL), std::abs(oR)));
@@ -248,6 +256,8 @@ void TubForgeAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
         }
     }
     }
+
+    tunerWrite_.store(tw, std::memory_order_release);
 
     if (recording)
     {
@@ -1416,18 +1426,31 @@ juce::File TubForgeAudioProcessor::getPresetsDirectory()
     return dir;
 }
 
+// Stock presets ship with the engine, in its Presets folder (read only; a capture of yours with the same name wins)
+juce::File TubForgeAudioProcessor::getStockPresetsDirectory()
+{
+    const auto root = findProjectRoot();
+    return root == juce::File() ? juce::File() : root.getChildFile("Presets");
+}
+
 juce::StringArray TubForgeAudioProcessor::listPresetNames()
 {
     juce::StringArray names;
     for (const auto& f : getPresetsDirectory().findChildFiles(juce::File::findFiles, false, "*.tubforge"))
         names.add(f.getFileNameWithoutExtension());
+    if (const auto stock = getStockPresetsDirectory(); stock.isDirectory())
+        for (const auto& f : stock.findChildFiles(juce::File::findFiles, false, "*.tubforge"))
+            names.addIfNotAlreadyThere(f.getFileNameWithoutExtension());
     names.sortNatural();
     return names;
 }
 
 bool TubForgeAudioProcessor::loadPresetByName(const juce::String& name)
 {
-    const auto f = getPresetsDirectory().getChildFile(name + ".tubforge");
+    auto f = getPresetsDirectory().getChildFile(name + ".tubforge");
+    if (!f.existsAsFile())
+        if (const auto stock = getStockPresetsDirectory(); stock.isDirectory())
+            f = stock.getChildFile(name + ".tubforge");
     if (!f.existsAsFile() || !loadProfileFromFile(f))
         return false;
     std::lock_guard<std::mutex> sl(statusMutex_);
@@ -1519,12 +1542,22 @@ bool TubForgeAudioProcessor::loadCustomCabIrFile(const juce::File& file)
     return true;
 }
 
+int TubForgeAudioProcessor::readTunerInput(float* dst, int n) const noexcept
+{
+    const uint32_t w = tunerWrite_.load(std::memory_order_acquire);
+    if (n <= 0 || static_cast<uint32_t>(n) > kTunerRing / 2 || w < static_cast<uint32_t>(n)) return 0;
+    for (int i = 0; i < n; ++i)
+        dst[i] = tunerRing_[(w - static_cast<uint32_t>(n) + static_cast<uint32_t>(i)) & (kTunerRing - 1)];
+    return n;
+}
+
 void TubForgeAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
     auto xml = state.createXml();
     auto profileJson = juce::JSON::toString(profileToJson(getActiveProfileCopy()), true);
     xml->setAttribute("tubforgeProfileJson", profileJson);
+    tubforge::gateparams::saveLearned(*xml, smartGate_);
     copyXmlToBinary(*xml, destData);
 }
 
@@ -1535,6 +1568,7 @@ void TubForgeAudioProcessor::setStateInformation(const void* data, int sizeInByt
     {
         const auto profileJson = xmlState->getStringAttribute("tubforgeProfileJson");
         xmlState->removeAttribute("tubforgeProfileJson");
+        tubforge::gateparams::loadLearned(*xmlState, smartGate_);
         apvts.replaceState(juce::ValueTree::fromXml(*xmlState));
         playPreview(kPreviewNone);              // a state recalled by the host never starts or keeps a preview
 

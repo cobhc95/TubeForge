@@ -6,7 +6,9 @@
 #include "dsp/AmpProfile.h"
 #include "dsp/TubeAmpEngine.h"
 #include "dsp/ToneMatcher.h"
+#include "gate/SmartGate.h"
 
+#include <array>
 #include <atomic>
 #include <mutex>
 #include <thread>
@@ -103,6 +105,7 @@ public:
 
     // Presets: every matched song is a .tubforge file in Documents/TubeForge - Unified/Presets
     static juce::File getPresetsDirectory();
+    static juce::File getStockPresetsDirectory();
     static juce::StringArray listPresetNames();
     bool loadPresetByName(const juce::String& name);
     juce::String getCurrentPresetName() const;
@@ -110,6 +113,12 @@ public:
     // Metering
     float getInputLevelDb() const noexcept { return inputLevelDb_.load(); }
     float getOutputLevelDb() const noexcept { return outputLevelDb_.load(); }
+
+    // Smart Gate (Gate tab): on the DI, before the amp.  Off by default = the v1.2 signal path.
+    tubforge::SmartGate& getSmartGate() noexcept { return smartGate_; }
+
+    // Tuner: copies the newest n samples of the DI (before the gate) into dst; returns n, or 0 if not enough yet
+    int readTunerInput(float* dst, int n) const noexcept;
 
     juce::AudioProcessorValueTreeState apvts;
 
@@ -130,6 +139,10 @@ private:
 
     // Real-time DSP (mono guitar -> dual-mono stereo)
     tubforge::TubeAmpEngine ampEngine_;
+    tubforge::SmartGate smartGate_;
+    static constexpr uint32_t kTunerRing = 1u << 16;               // 1.4 s at 48 kHz
+    std::array<float, kTunerRing> tunerRing_ {};
+    std::atomic<uint32_t> tunerWrite_ { 0 };
     std::atomic<bool> profileDirty_ { false };
 
     mutable std::mutex profileMutex_;

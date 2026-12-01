@@ -2,6 +2,8 @@
 
 #include <juce_gui_extra/juce_gui_extra.h>
 #include "PluginProcessor.h"
+#include "gate/SmartGatePanel.h"
+#include "tuner/TunerStrip.h"
 
 // The v1.2 window (drop zones, match graph with Match %, active-rig line, knobs) plus the v1.3 additions:
 // play buttons for the DI and the song, a button that removes the DI, and the song strip with one selected part.
@@ -102,18 +104,19 @@ private:
                    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>& att);
     void browseForFile(bool isDi);
     void refreshPresetList();
+    void showGateTab(bool gate);
 
     TubForgeAudioProcessor& processor_;
 
-    DropZoneComponent diDropZone_ { "1. DI GUITAR SIGNAL", juce::Colour(0xff38bdf8) };
-    DropZoneComponent targetDropZone_ { "2. TARGET SONG / AMP", juce::Colour(0xfff97316) };
+    DropZoneComponent diDropZone_ { "1. YOUR DI", juce::Colour(0xff38bdf8) };
+    DropZoneComponent targetDropZone_ { "2. THE SONG", juce::Colour(0xfff97316) };
     PlayButton diPlayBtn_, songPlayBtn_;
     SongStrip songStrip_ { processor_ };
 
     juce::TextButton browseDiBtn_ { "Browse DI" };
     juce::TextButton recordDiBtn_ { "REC DI" };
     juce::TextButton clearDiBtn_ { juce::String::fromUTF8("\xc3\x97") };   // remove the DI
-    juce::TextButton browseTargetBtn_ { "Browse Song/Amp" };
+    juce::TextButton browseTargetBtn_ { "Browse song" };
     juce::ComboBox targetModeBox_;                  // what the song is: auto detect, full mix, isolated amp track
     juce::ComboBox engineModeBox_;                  // Pro NAM + RoFormer, or the fast built-in matcher
     juce::ComboBox presetBox_;
@@ -121,12 +124,23 @@ private:
     int presetRefreshCountdown_ = 0;
 
     juce::TextButton captureBtn_ { "CAPTURE TONE" };
-    juce::TextButton savePresetBtn_ { "Save Capture" };
-    juce::TextButton loadPresetBtn_ { "Load Capture" };
-    juce::TextButton loadCabBtn_ { "Load Cab IR" };
+    juce::TextButton savePresetBtn_ { "Save" };
+    juce::TextButton loadPresetBtn_ { "Load" };
+    juce::TextButton loadCabBtn_ { "Load cab IR" };
     juce::ToggleButton cabToggle_ { "Cab IR" };
 
     SpectrumDisplayComponent spectrumDisplay_;
+
+    // RIG / GATE tabs: the Gate tab shows the Smart Gate panel in place of everything under the header
+    juce::TextButton rigTab_ { "RIG" }, gateTab_ { "GATE" };
+    tubforge::SmartGatePanel gatePanel_ { processor_.apvts, processor_.getSmartGate() };
+    bool gateShown_ = false;
+
+    // the tuner in the header, on every tab; it listens to the DI before the gate
+    tubforge::TunerStrip tuner_ { [this](float* d, int n) { return processor_.readTunerInput(d, n); },
+                                  [this] { return processor_.getSampleRate(); }, processor_.apvts.state };
+    juce::Label rigLabel_;                          // amp and cab, right of the status; the full line is its tooltip
+    juce::TooltipWindow tooltipWindow_ { this, 700 };
 
     juce::Slider inputKnob_, gateKnob_, gainKnob_, tightKnob_, bassKnob_, midKnob_, trebleKnob_, presenceKnob_, outputKnob_;
     juce::Label inputLbl_, gateLbl_, gainLbl_, tightLbl_, bassLbl_, midLbl_, trebleLbl_, presenceLbl_, outputLbl_;

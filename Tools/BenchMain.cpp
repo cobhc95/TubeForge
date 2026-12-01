@@ -7,6 +7,9 @@
 //        TubForgeBench --swap-test <presetA> <presetB> <di.wav> [rate=48000]   (a new capture loaded while audio runs)
 #include "PluginProcessor.h"
 int runUiTest(int argc, char** argv);
+int runGateTest(int argc, char** argv);
+int runSnapGate(int argc, char** argv);
+int runTunerTest(int argc, char** argv);
 
 // The host's reset recalls the state the plugin had when it was added; that must unload the DI and the song.
 // Recalling a state that holds a capture must leave them alone.  The remove button must unload the DI.
@@ -25,6 +28,19 @@ static int runSnap(char** argv)
     for (int i = 0; i < 900 && !(p.getCaptureStatus().startsWith("Ready") || p.getCaptureStatus().startsWith("Your riff")); ++i)          // riff search (waits up to 90 s)
         juce::MessageManager::getInstance()->runDispatchLoopUntil(100);
     juce::MessageManager::getInstance()->runDispatchLoopUntil(1500);
+    {   // play 2.3 s of the DI through the plugin so the tuner and the meters show something
+        juce::AudioFormatManager fm; fm.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> r(fm.createReaderFor(juce::File(juce::String(argv[3]))));
+        const int n = r ? (int) std::min<juce::int64>(r->lengthInSamples, (juce::int64) (r->sampleRate * 2.3)) : 0;
+        juce::AudioBuffer<float> di(1, std::max(1, n)); if (r) r->read(&di, 0, n, 0, true, false);
+        juce::AudioBuffer<float> io(2, 512); juce::MidiBuffer midi;
+        for (int pos = 0; pos + 512 <= n; pos += 512)
+        {
+            io.copyFrom(0, 0, di, 0, pos, 512); io.copyFrom(1, 0, di, 0, pos, 512);
+            p.processBlock(io, midi);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
+        }
+    }
     auto img = ed->createComponentSnapshot(ed->getLocalBounds(), true, 2.0f);
     juce::File out { juce::String { argv[5] } };
     out.deleteFile();
@@ -118,6 +134,12 @@ int main(int argc, char** argv)
     juce::ScopedJuceInitialiser_GUI juceInit;
     if (juce::String(argv[1]) == "--ui-test")
         return runUiTest(argc, argv);
+    if (juce::String(argv[1]) == "--tuner-test")
+        return runTunerTest(argc, argv);
+    if (juce::String(argv[1]) == "--snap-gate")
+        return runSnapGate(argc, argv);
+    if (juce::String(argv[1]) == "--gate-test")
+        return runGateTest(argc, argv);
     if (juce::String(argv[1]) == "--snap" && argc >= 6)
         return runSnap(argv);
     if (juce::String(argv[1]) == "--swap-test" && argc >= 5)

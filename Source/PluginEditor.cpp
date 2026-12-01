@@ -134,7 +134,7 @@ void SpectrumDisplayComponent::paint(juce::Graphics& g)
     {
         g.setColour(kTextMuted);
         g.setFont(juce::FontOptions(13.0f));
-        g.drawText("Spectral Tone Match Curve (Target vs Captured Amp) will appear after Capture",
+        g.drawText("After a capture, the song (orange) and your capture (blue) are compared here.",
                    plot, juce::Justification::centred);
         return;
     }
@@ -165,10 +165,16 @@ void SpectrumDisplayComponent::paint(juce::Graphics& g)
     // Legend
     g.setFont(juce::FontOptions(11.5f, juce::Font::bold));
     g.setColour(kAccentOrange);
-    g.drawText("Target", static_cast<int>(plot.getX() + 4), static_cast<int>(r.getY() + 3), 60, 14, juce::Justification::left);
+    g.drawText("Song", static_cast<int>(plot.getX() + 4), static_cast<int>(r.getY() + 5), 40, 14, juce::Justification::left);
     g.setColour(kAccentCyan);
-    g.drawText("TubForge Capture (" + juce::String(profile_.matchScorePercent, 1) + "%)",
-               static_cast<int>(plot.getX() + 62), static_cast<int>(r.getY() + 3), 220, 14, juce::Justification::left);
+    g.drawText("Your capture", static_cast<int>(plot.getX() + 46), static_cast<int>(r.getY() + 5), 120, 14, juce::Justification::left);
+    g.setColour(kTextPrimary);
+    g.setFont(juce::FontOptions(20.0f, juce::Font::bold));
+    g.drawText(juce::String(profile_.matchScorePercent, 1) + "%", static_cast<int>(r.getRight() - 112), static_cast<int>(r.getY() + 6), 100, 22,
+               juce::Justification::right);
+    g.setColour(kTextMuted);
+    g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
+    g.drawText("MATCH", static_cast<int>(r.getRight() - 112), static_cast<int>(r.getY() + 28), 100, 12, juce::Justification::right);
 }
 
 //==============================================================================
@@ -411,7 +417,7 @@ TubForgeAudioProcessorEditor::TubForgeAudioProcessorEditor(TubForgeAudioProcesso
 
     presetBox_.setColour(juce::ComboBox::backgroundColourId, juce::Colour(0xff242b38));
     presetBox_.setColour(juce::ComboBox::textColourId, kTextPrimary);
-    presetBox_.setTextWhenNothingSelected("Presets (your matched songs)...");
+    presetBox_.setTextWhenNothingSelected("Load a preset");
     presetBox_.setTextWhenNoChoicesAvailable("No presets yet - capture a song");
     presetBox_.onChange = [this]() {
         const int idx = presetBox_.getSelectedItemIndex();
@@ -432,15 +438,15 @@ TubForgeAudioProcessorEditor::TubForgeAudioProcessorEditor(TubForgeAudioProcesso
 
     addAndMakeVisible(targetModeBox_);
     addAndMakeVisible(engineModeBox_);
-    targetModeBox_.addItem("Auto Detect Target", 1);
-    targetModeBox_.addItem("Full Mix (Isolate Guitar)", 2);
-    targetModeBox_.addItem("Isolated Amp Track", 3);
+    targetModeBox_.addItem("Song: auto detect", 1);
+    targetModeBox_.addItem("Song: full mix (isolate the guitar)", 2);
+    targetModeBox_.addItem("Song: isolated amp track", 3);
     targetModeBox_.setSelectedId(1, juce::dontSendNotification);
     targetModeBox_.setColour(juce::ComboBox::backgroundColourId, juce::Colour(0xff242b38));
     targetModeBox_.setColour(juce::ComboBox::textColourId, kTextPrimary);
 
-    engineModeBox_.addItem("Pro NAM + RoFormer (41 Amps / 16 Cabs)", 1);
-    engineModeBox_.addItem("Fast C++ Local DSP (3s)", 2);
+    engineModeBox_.addItem("Capture with Pro NAM + RoFormer", 1);
+    engineModeBox_.addItem("Capture with the fast matcher (3 s)", 2);
     engineModeBox_.setSelectedId(1, juce::dontSendNotification);
     engineModeBox_.setColour(juce::ComboBox::backgroundColourId, juce::Colour(0xff242b38));
     engineModeBox_.setColour(juce::ComboBox::textColourId, kAccentCyan);
@@ -495,11 +501,11 @@ TubForgeAudioProcessorEditor::TubForgeAudioProcessorEditor(TubForgeAudioProcesso
         processor_.apvts, "cabEnabled", cabToggle_);
 
     setupKnob(inputKnob_, inputLbl_, "INPUT", "inputDb", inputAtt_);
-    setupKnob(gateKnob_, gateLbl_, "GATE", "gateDb", gateAtt_);
+    setupKnob(gateKnob_, gateLbl_, "AMP GATE", "gateDb", gateAtt_);
     gateKnob_.textFromValueFunction = [](double v) { return v <= -88.0 ? juce::String("OFF") : juce::String(v, 1) + " dB"; };
     gateKnob_.valueFromTextFunction = [](const juce::String& t) { return t.trim().startsWithIgnoreCase("off") ? -90.0 : t.getDoubleValue(); };
     gateKnob_.updateText();
-    gateKnob_.setTooltip("Noise gate. Listens to the clean guitar, turns down the finished sound. Fully left = OFF (nothing in the plugin gates).");
+    gateKnob_.setTooltip("Amp gate: listens to your clean DI and turns down the amp's finished sound. Fully left = off. The Smart Gate is on the Gate tab.");
     setupKnob(gainKnob_, gainLbl_, "GAIN", "gainScale", gainAtt_);
     setupKnob(tightKnob_, tightLbl_, "TIGHT", "tightOffset", tightAtt_);
     setupKnob(bassKnob_, bassLbl_, "BASS", "bassDb", bassAtt_);
@@ -508,8 +514,47 @@ TubForgeAudioProcessorEditor::TubForgeAudioProcessorEditor(TubForgeAudioProcesso
     setupKnob(presenceKnob_, presenceLbl_, "PRES", "presenceDb", presenceAtt_);
     setupKnob(outputKnob_, outputLbl_, "OUTPUT", "outputDb", outputAtt_);
 
+    addAndMakeVisible(gateTab_);
+    addAndMakeVisible(rigTab_);
+    addAndMakeVisible(tuner_);
+    rigLabel_.setFont(juce::FontOptions(11.5f, juce::Font::bold));
+    rigLabel_.setColour(juce::Label::textColourId, kAccentCyan);
+    rigLabel_.setJustificationType(juce::Justification::centredRight);
+    rigLabel_.setInterceptsMouseClicks(true, false);
+    addAndMakeVisible(rigLabel_);
+    engineModeBox_.setTooltip("For the NEXT capture only (the loaded sound does not change). Pro NAM + RoFormer: separates the guitar, picks the closest of 41 real amps and matches the cabinet to the record (minutes). Fast: a built-in matcher, tone only (seconds).");
+    targetModeBox_.setTooltip("For the NEXT capture only: what the song is. Auto detect, a full mix (the guitar is separated first) or an isolated amp track.");
+    presetBox_.setTooltip("Play a saved capture: your own and the stock presets");
+    loadPresetBtn_.setTooltip("Load a capture (.tubforge) or a .nam model");
+    savePresetBtn_.setTooltip("Save this capture");
+    addChildComponent(gatePanel_);
+    gatePanel_.setOutName("AMP");
+    rigTab_.setTooltip("The amp: capture, presets and knobs");
+    gateTab_.setTooltip("Smart Gate: a 4-band noise gate on your DI, before the amp");
+    rigTab_.onClick = [this] { showGateTab(false); };
+    gateTab_.onClick = [this] { showGateTab(true); };
+    showGateTab(static_cast<bool>(processor_.apvts.state.getProperty("uiGateTab", false)));
+
     timerCallback();
     startTimerHz(20);
+}
+
+void TubForgeAudioProcessorEditor::showGateTab(bool gate)
+{
+    gateShown_ = gate;
+    processor_.apvts.state.setProperty("uiGateTab", gate, nullptr);       // reopens on the same tab
+    for (auto* c : getChildren())
+        if (c != &rigTab_ && c != &gateTab_ && c != &gatePanel_ && c != &tuner_ && c != &tooltipWindow_ && c != &clearDiBtn_)
+            c->setVisible(!gate);
+    clearDiBtn_.setVisible(!gate && lastDiSec_ > 0.0 && !processor_.isRecordingDi());
+    gatePanel_.setVisible(gate);
+    auto style = [](juce::TextButton& b, bool on) {
+        b.setColour(juce::TextButton::buttonColourId, on ? kAccentOrange : juce::Colour(0xff242b38));
+        b.setColour(juce::TextButton::textColourOffId, on ? kBgDark : kTextMuted);
+    };
+    style(rigTab_, !gate);
+    style(gateTab_, gate);
+    repaint();
 }
 
 TubForgeAudioProcessorEditor::~TubForgeAudioProcessorEditor()
@@ -607,7 +652,7 @@ void TubForgeAudioProcessorEditor::timerCallback()
     songPlayBtn_.setPlaying(playing == TubForgeAudioProcessor::kPreviewSong);
     diPlayBtn_.setEnabled(lastDiSec_ > 0.0);
     songPlayBtn_.setEnabled(lastSongSec_ > 0.0);
-    clearDiBtn_.setVisible(lastDiSec_ > 0.0 && !processor_.isRecordingDi());
+    clearDiBtn_.setVisible(!gateShown_ && lastDiSec_ > 0.0 && !processor_.isRecordingDi());
 
     if (processor_.isRecordingDi())
     {
@@ -636,24 +681,35 @@ void TubForgeAudioProcessorEditor::timerCallback()
     {
         auto prof = processor_.getActiveProfileCopy();
         spectrumDisplay_.setProfile(prof);
+        juce::String shortText;
+        const auto dot = juce::String::fromUTF8("   \xc2\xb7   ");
+        auto cabName = juce::String(prof.cabModelName).replace("Matched Cab + Articulation", "Matched cab");
         if (prof.useOfficialNam && prof.officialNam.valid)
         {
-            rigBannerText_ = "ACTIVE RIG:  [AMP] " + juce::String(prof.officialNam.modelName)
-                + "   |   [CAB] " + juce::String(prof.cabModelName);
+            shortText = "AMP  " + juce::String(prof.officialNam.modelName) + dot + "CAB  " + cabName;
+            rigBannerText_ = "Amp: " + juce::String(prof.officialNam.modelName) + "\nCab: " + juce::String(prof.cabModelName);
             if (!prof.auditTop3.empty())
-                rigBannerText_ += "   |   Top Audited: " + juce::String(prof.auditTop3);
+                rigBannerText_ += "\nTop audited: " + juce::String(prof.auditTop3);
         }
         else if (prof.valid)
         {
-            rigBannerText_ = "ACTIVE RIG:  " + juce::String(prof.name) + "   |   [CAB] " + juce::String(prof.cabModelName);
+            shortText = "AMP  " + juce::String(prof.name) + dot + "CAB  " + cabName;
+            rigBannerText_ = "Amp: " + juce::String(prof.name) + "\nCab: " + juce::String(prof.cabModelName);
         }
         else
         {
-            rigBannerText_ = "ACTIVE RIG:  Default Modern High-Gain  (Drop a song + DI or click REC DI, then CAPTURE TONE)";
+            shortText = "AMP  Default high-gain";
+            rigBannerText_ = "No capture loaded: load your DI and the song, then CAPTURE TONE.";
+        }
+        if (shortText != rigLabel_.getText())
+        {
+            rigLabel_.setText(shortText, juce::dontSendNotification);
+            rigLabel_.setTooltip(rigBannerText_);
+            resized();
         }
     }
     repaint(0, 0, getWidth(), 54);              // meters
-    repaint(16, 300, getWidth() - 32, 58);      // status and rig lines
+    repaint(16, 300, getWidth() - 32, 30);      // status line
 }
 
 void TubForgeAudioProcessorEditor::paint(juce::Graphics& g)
@@ -671,32 +727,32 @@ void TubForgeAudioProcessorEditor::paint(juce::Graphics& g)
     g.setFont(juce::FontOptions(20.0f, juce::Font::bold));
     g.drawText("TUBEFORGE", 18, 8, 210, 26, juce::Justification::left);
 
-    g.setColour(kTextMuted);
-    g.setFont(juce::FontOptions(11.0f));
-    g.drawText("LOCAL NAM + BS-ROFORMER TONE CAPTURE", 18, 32, 280, 16, juce::Justification::left);
 
     // which build this is, and the sample rate it is running at
    #ifndef JucePlugin_VersionString
     #define JucePlugin_VersionString "bench"
    #endif
-    g.setColour(kTextPrimary);
-    g.setFont(juce::FontOptions(12.0f, juce::Font::bold));
-    g.drawText(juce::String("v") + JucePlugin_VersionString + "  |  " + juce::String(processor_.getSampleRate() / 1000.0, 1) + " kHz",
-               150, 12, 165, 18, juce::Justification::left);
+    g.setColour(kTextMuted);
+    g.setFont(juce::FontOptions(11.0f));
+    g.drawText(juce::String("v") + JucePlugin_VersionString + juce::String::fromUTF8("  \xc2\xb7  ")
+                   + juce::String(processor_.getSampleRate() / 1000.0, 1) + " kHz",
+               18, 32, 200, 16, juce::Justification::left);
 
     // Simple IN / OUT level bars in header
-    auto drawMeter = [&](const juce::String& lbl, float db, int x) {
+    auto drawMeter = [&](const juce::String& lbl, float db, int y) {          // IN above OUT, right of the tuner
         g.setColour(kTextMuted);
         g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
-        g.drawText(lbl, x, 10, 32, 12, juce::Justification::left);
+        g.drawText(lbl, 488, y - 2, 28, 12, juce::Justification::left);
         const float norm = juce::jlimit(0.0f, 1.0f, (db + 60.0f) / 60.0f);
         g.setColour(juce::Colour(0xff0d1015));
-        g.fillRoundedRectangle(static_cast<float>(x), 24.0f, 90.0f, 10.0f, 3.0f);
+        g.fillRoundedRectangle(518.0f, static_cast<float>(y), 118.0f, 8.0f, 3.0f);
         g.setColour(norm > 0.9f ? juce::Colours::red : kAccentCyan);
-        g.fillRoundedRectangle(static_cast<float>(x), 24.0f, 90.0f * norm, 10.0f, 3.0f);
+        g.fillRoundedRectangle(518.0f, static_cast<float>(y), 118.0f * norm, 8.0f, 3.0f);
     };
-    drawMeter("IN", inMeterDb_, 325);
-    drawMeter("OUT", outMeterDb_, 430);
+    drawMeter("IN", inMeterDb_, 14);
+    drawMeter("OUT", outMeterDb_, 32);
+
+    if (gateShown_) return;                  // the Gate tab paints itself
 
     // Status & progress bar
     auto statusRect = juce::Rectangle<int>(16, 302, getWidth() - 32, 26);
@@ -709,15 +765,11 @@ void TubForgeAudioProcessorEditor::paint(juce::Graphics& g)
     }
     g.setColour(kTextPrimary);
     g.setFont(juce::FontOptions(12.0f));
-    g.drawText(statusText_, statusRect.reduced(10, 0), juce::Justification::centredLeft, true);
+    g.drawText(statusText_, statusRect.reduced(10, 0).withRight(rigLabel_.getX() - 12), juce::Justification::centredLeft, true);
 
-    // Active Rig Banner
-    auto rigRect = juce::Rectangle<int>(16, 334, getWidth() - 32, 22);
-    g.setColour(juce::Colour(0xff141923));
-    g.fillRoundedRectangle(rigRect.toFloat(), 4.0f);
-    g.setColour(kAccentCyan);
-    g.setFont(juce::FontOptions(11.5f, juce::Font::bold));
-    g.drawText(rigBannerText_, rigRect.reduced(10, 0), juce::Justification::centredLeft, true);
+    // the capture controls (left) and the presets (right) are two things: a thin divider between them
+    g.setColour(kBorderCol);
+    g.fillRect(477, 264, 1, 28);
 
     // Amp section panel background
     auto ampPanel = juce::Rectangle<int>(16, 526, getWidth() - 32, 150);
@@ -730,8 +782,10 @@ void TubForgeAudioProcessorEditor::paint(juce::Graphics& g)
 void TubForgeAudioProcessorEditor::resized()
 {
     // Header buttons
-    loadPresetBtn_.setBounds(getWidth() - 236, 12, 106, 30);
-    savePresetBtn_.setBounds(getWidth() - 122, 12, 106, 30);
+    tuner_.setBounds(250, 5, 220, 44);
+    gateTab_.setBounds(getWidth() - 220, 11, 98, 32);         // gate before the rig, the order of the signal
+    rigTab_.setBounds(getWidth() - 114, 11, 98, 32);
+    gatePanel_.setBounds(0, 54, getWidth(), getHeight() - 54);
 
     // Drop zones row; the play buttons (and the DI's remove button) sit at the right end of each zone
     const int halfW = (getWidth() - 48) / 2;
@@ -751,12 +805,21 @@ void TubForgeAudioProcessorEditor::resized()
     songStrip_.setBounds(16, 180, getWidth() - 32, 74);
 
     // Row 2: Capture Engine selector + big CAPTURE TONE button + presets
-    engineModeBox_.setBounds(16, 262, 300, 32);
-    captureBtn_.setBounds(326, 262, 230, 32);
-    presetBox_.setBounds(566, 262, getWidth() - 582, 32);
+    engineModeBox_.setBounds(16, 262, 250, 32);
+    captureBtn_.setBounds(274, 262, 200, 32);
+    presetBox_.setBounds(482, 262, 250, 32);
+    loadPresetBtn_.setBounds(740, 262, 58, 32);
+    savePresetBtn_.setBounds(806, 262, 58, 32);
+
+    // status line: the status at the left, the amp and cab at the right
+    {
+        const int w = juce::jlimit(120, 470, juce::roundToInt(juce::GlyphArrangement::getStringWidth(
+                          juce::Font(juce::FontOptions(11.5f, juce::Font::bold)), rigLabel_.getText())) + 16);
+        rigLabel_.setBounds(getWidth() - 16 - w - 4, 302, w, 26);
+    }
 
     // Spectrum display
-    spectrumDisplay_.setBounds(16, 364, getWidth() - 32, 154);
+    spectrumDisplay_.setBounds(16, 336, getWidth() - 32, 182);
 
     // 9 Amp Knobs + Cab IR controls
     const int top = 526;

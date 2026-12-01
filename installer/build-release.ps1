@@ -1,31 +1,33 @@
 # Builds the two downloads from a release build of the plugin:
 #   dist\TubeForge-<ver>-Setup.exe     (self-extracting installer made with Windows' own IExpress)
 #   dist\TubeForge-<ver>-Portable.zip  (unzip anywhere, run "Set up the engine.cmd" once)
-# First: cmake -S . -B build-release -DTUBFORGE_RELEASE=ON ; cmake --build build-release --config Release --target TubForge_VST3
-param([string]$Version = "1.3.0")
+# First: cmake -S . -B build-release -DTUBFORGE_RELEASE=ON ; cmake --build build-release --config Release --target TubForge_VST3 TubeForgeGate_VST3
+param([string]$Version = "0.1.5")
 $ErrorActionPreference = "Stop"
 $root  = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $vst3  = Join-Path $root "build-release\TubForge_artefacts\Release\VST3\TubeForge.vst3"
 $dist  = Join-Path $root "dist"
-if (-not (Test-Path $vst3)) { throw "Release plugin not found: $vst3 (build it first, see the top of this script)" }
+$gate  = Join-Path $root "build-release\TubeForgeGate_artefacts\Release\VST3\TubeForge Gate.vst3"
+foreach ($p in $vst3, $gate) { if (-not (Test-Path $p)) { throw "Release plugin not found: $p (build it first, see the top of this script)" } }
 
 Remove-Item -Recurse -Force $dist -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $dist | Out-Null
 
 # the engine files both downloads carry (no Python, packages or models: engine-setup.ps1 fetches those)
 function Copy-Engine($dest) {
-    New-Item -ItemType Directory -Force (Join-Path $dest "Tools"), (Join-Path $dest "Models") | Out-Null
+    New-Item -ItemType Directory -Force (Join-Path $dest "Tools"), (Join-Path $dest "Models\User_NAMs") | Out-Null   # User_NAMs: drop your own .nam captures here
     foreach ($f in "tubforge_engine.py", "find_riff.py", "articulation.py", "tf_metrics.py", "tone_level.py", "trust_mask.py") {
         Copy-Item (Join-Path $root "Tools\$f") (Join-Path $dest "Tools")
     }
     Copy-Item (Join-Path $root "Models\bank_config.json") (Join-Path $dest "Models")
+    Copy-Item (Join-Path $root "Presets") $dest -Recurse          # stock presets
     Copy-Item (Join-Path $root "installer\requirements.txt"), (Join-Path $root "installer\engine-setup.ps1"), (Join-Path $root "installer\uninstall.ps1") $dest
 }
 
 # ---- portable
 $port = Join-Path $dist "TubeForge-$Version-Portable"
 New-Item -ItemType Directory -Force $port | Out-Null
-Copy-Item $vst3 $port -Recurse
+Copy-Item $vst3, $gate $port -Recurse
 Copy-Engine (Join-Path $port "TubeForge Engine")
 Remove-Item (Join-Path $port "TubeForge Engine\uninstall.ps1")
 Copy-Item (Join-Path $root "installer\Set up the engine.cmd") $port
@@ -36,7 +38,7 @@ Compress-Archive -Path $port -DestinationPath (Join-Path $dist "TubeForge-$Versi
 $stage = Join-Path $dist "setup-stage"
 $pay   = Join-Path $stage "payload"
 New-Item -ItemType Directory -Force $pay | Out-Null
-Copy-Item $vst3 $pay -Recurse
+Copy-Item $vst3, $gate $pay -Recurse
 Copy-Engine (Join-Path $pay "TubeForge Engine")
 Compress-Archive -Path (Join-Path $pay "*") -DestinationPath (Join-Path $stage "payload.zip") -CompressionLevel Optimal
 Copy-Item (Join-Path $root "installer\install.ps1") $stage
