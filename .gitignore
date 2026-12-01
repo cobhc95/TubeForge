@@ -1,0 +1,20 @@
+# build products
+build/
+build-release/
+dist/
+# Python environments and caches
+.venv*/
+__pycache__/
+*.pyc
+# engine downloads and user data
+python/
+Models/NAM_models/
+Models/separator/
+Models/User_NAMs/
+Models/User_Cabs/
+Models/.stem_cache/
+third_party/
+# audio
+*.wav
+*.flac
+*.mp3

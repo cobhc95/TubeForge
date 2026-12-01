@@ -1,0 +1,291 @@
+{
+  "amps": [
+    {
+      "name": "Fender TwinVerb Norm Bright",
+      "path": "Models/NAM_models/Tim R Fender TwinVerb Norm Bright.nam",
+      "category": "clean"
+    },
+    {
+      "name": "Marshall JCM2000 Clean",
+      "path": "Models/NAM_models/Tim R JCM2000 Clean.nam",
+      "category": "clean"
+    },
+    {
+      "name": "Bugera 333 Clean",
+      "path": "Models/NAM_models/Phillipe P Bug333-Clean-ESR0,002.nam",
+      "category": "clean"
+    },
+    {
+      "name": "Friedman Dirty Shirley Clean",
+      "path": "Models/NAM_models/Sascha S DirtyShirleyMini_Clean_B1_M6_T7_MV10_G4.nam",
+      "category": "clean"
+    },
+    {
+      "name": "Vox AC15 Top Boost",
+      "path": "Models/NAM_models/Phillipe P VOXAC15-TopBoost.nam",
+      "category": "blues"
+    },
+    {
+      "name": "Friedman Dirty Shirley Klon",
+      "path": "Models/NAM_models/Sascha S DirtyShirleyMini_lowGain_MV10_G3.5_klonboost.nam",
+      "category": "blues"
+    },
+    {
+      "name": "Magnatone Super 59 Pushed",
+      "path": "Models/NAM_models/Tim R Magnatone Super 59 Mkii Pushed.nam",
+      "category": "blues"
+    },
+    {
+      "name": "Sovtek MIG50",
+      "path": "Models/NAM_models/Mikhail K Sovtek MIG50.nam",
+      "category": "blues"
+    },
+    {
+      "name": "Laney GH100S Breakup",
+      "path": "Models/NAM_models/Phillipe P LaneyGH100S-Lo-AfterBreakUp-ESR0,001.nam",
+      "category": "blues"
+    },
+    {
+      "name": "Marshall JCM900 ChA G8",
+      "path": "Models/NAM_models/Tim R JCM90050WDualVerbChAG8.nam",
+      "category": "rock"
+    },
+    {
+      "name": "Marshall JCM900 ChB G16",
+      "path": "Models/NAM_models/Tim R JCM90050WDualVerbChBG16.nam",
+      "category": "rock"
+    },
+    {
+      "name": "Marshall JCM2000 Crunch",
+      "path": "Models/NAM_models/Tim R JCM2000 Crunch.nam",
+      "category": "rock"
+    },
+    {
+      "name": "Marshall JCM2000 Crunch 805",
+      "path": "Models/NAM_models/Tim R JCM2000 Crunch 805'd.nam",
+      "category": "rock"
+    },
+    {
+      "name": "Marshall JVM Crunch SD1",
+      "path": "Models/NAM_models/Phillipe P JVM-CR-OR-SD1-ESR0,018.nam",
+      "category": "rock"
+    },
+    {
+      "name": "Friedman Dirty Shirley Crunch G8",
+      "path": "Models/NAM_models/Sascha S DirtyShirleyMini_crunch_G8.nam",
+      "category": "rock"
+    },
+    {
+      "name": "Splawn Pro Mod Gear 2",
+      "path": "Models/NAM_models/Tim R Splawn Pro Mod 2nd Gear - G12.nam",
+      "category": "rock"
+    },
+    {
+      "name": "Jet City SLO G6",
+      "path": "Models/NAM_models/Tim R Jet City G6.nam",
+      "category": "rock"
+    },
+    {
+      "name": "Ceriatone King Kong 80s",
+      "path": "Models/NAM_models/George B Ceriatone King Kong Channel 2 80s mode both br sw R.nam",
+      "category": "rock"
+    },
+    {
+      "name": "Peavey 5150 BlockLetter Boosted",
+      "path": "Models/NAM_models/Helga B 5150 BlockLetter - Boosted.nam",
+      "category": "metal"
+    },
+    {
+      "name": "Peavey 5150 BlockLetter Raw",
+      "path": "Models/NAM_models/Helga B 5150 BlockLetter - NoBoost.nam",
+      "category": "metal"
+    },
+    {
+      "name": "Peavey 5150 II Lead TS9",
+      "path": "Models/NAM_models/Tim R 5152 Lead + TS9.nam",
+      "category": "metal"
+    },
+    {
+      "name": "Peavey 6505+ Red MXR Drive V2",
+      "path": "Models/NAM_models/Helga B 6505+ Red ch - MXR Drive V2.nam",
+      "category": "metal"
+    },
+    {
+      "name": "Peavey 6505+ Red Raw",
+      "path": "Models/NAM_models/Helga B 6505+ Red ch - NoBoost.nam",
+      "category": "metal"
+    },
+    {
+      "name": "Peavey 6534+ OD808",
+      "path": "Models/NAM_models/Helga B 6534+ OD808.nam",
+      "category": "metal"
+    },
+    {
+      "name": "Peavey JSX Ultra OD808",
+      "path": "Models/NAM_models/Helga B JSX Ultra - OD808.nam",
+      "category": "metal"
+    },
+    {
+      "name": "Peavey XXX KT77 OD808",
+      "path": "Models/NAM_models/Helga B XXX-KT77-OD808.nam",
+      "category": "metal"
+    },
+    {
+      "name": "EVH 5150 III Blue M77 Boost",
+      "path": "Models/NAM_models/Helga B III Blue - M77 Boost.nam",
+      "category": "metal"
+    },
+    {
+      "name": "EVH 5150 III Red 805 Boost",
+      "path": "Models/NAM_models/Helga B III Red - 805 Boost.nam",
+      "category": "metal"
+    },
+    {
+      "name": "Mesa Mark IV Lead",
+      "path": "Models/NAM_models/Roman A LT_MESA_MARKIV_1.nam",
+      "category": "metal"
+    },
+    {
+      "name": "Mesa 2x12 High Gain",
+      "path": "Models/NAM_models/Tudor N [Mesa 2x12] Input@HI_Dep@6_Gir@6.5_Pres@8.5_Bas@6.5_Mid@5_Tre@10_Mas@5_Gain@10_CHAR@mid_ERA@lft_EDG@mid_FEL@up ESR_0.0146_normalized-6dB.nam",
+      "category": "metal"
+    },
+    {
+      "name": "ENGL Savage",
+      "path": "Models/NAM_models/Tom C Axe FX 2 Engl Savage.nam",
+      "category": "metal"
+    },
+    {
+      "name": "ENGL E530 + DS1",
+      "path": "Models/NAM_models/Tom C Engl e530 preamp & 840 power amp with Boss DS1 Overdrive.nam",
+      "category": "metal"
+    },
+    {
+      "name": "Orange Rockerverb",
+      "path": "Models/NAM_models/Tom C Axe FX 2 Orange Rockerverb.nam",
+      "category": "metal"
+    },
+    {
+      "name": "Marshall JVM OD2 Red",
+      "path": "Models/NAM_models/Phillipe P JVM-OD2-RD-NoDrive-ESR0,003.nam",
+      "category": "metal"
+    },
+    {
+      "name": "Jet City SLO G9 Boosted",
+      "path": "Models/NAM_models/Tim R Jet City G9 Boosted.nam",
+      "category": "metal"
+    },
+    {
+      "name": "Splawn Pro Mod Gear 3 TS9",
+      "path": "Models/NAM_models/Tim R Splawn Pro Mod G12 Gear 3 OD2 TS9.nam",
+      "category": "metal"
+    },
+    {
+      "name": "Driftwood Purple Nightmare TS",
+      "path": "Models/NAM_models/Luis R driftwood purple nightmare TS engaged.nam",
+      "category": "metal"
+    },
+    {
+      "name": "KSR Ceres Purple",
+      "path": "Models/NAM_models/Jason Z KSR CERES - purple channel - all noon EQ.nam",
+      "category": "metal"
+    },
+    {
+      "name": "Bugera 6262 Lead M77",
+      "path": "Models/NAM_models/Phillipe P Bugera6262-Lead-M77-ESR0,020.nam",
+      "category": "metal"
+    },
+    {
+      "name": "Yerasov Meshuggah Boosted",
+      "path": "Models/NAM_models/Roman A YERASOV_MESHUGGAH_BOOSTED.nam",
+      "category": "metal"
+    },
+    {
+      "name": "Boss HM-2 Swedish Chainsaw",
+      "path": "Models/NAM_models/Peter N HM-2_SWEDE_Std_ESR-0.0034.nam",
+      "category": "metal"
+    }
+  ],
+  "cabs": [
+    {
+      "name": "Sneap Edge 4x12 SM57",
+      "path": "Models/Cabs/Single Fredman Style and Sneap Edge/EDGE -1 I Inch ala Sneap pic.wav",
+      "category": "metal"
+    },
+    {
+      "name": "Fredman 45 Angled 4x12",
+      "path": "Models/Cabs/Single Fredman Style and Sneap Edge/Fredman Angled.wav",
+      "category": "metal"
+    },
+    {
+      "name": "Fredman Straight 4x12",
+      "path": "Models/Cabs/Single Fredman Style and Sneap Edge/Fredman Straight.wav",
+      "category": "metal"
+    },
+    {
+      "name": "GuitarHack Between 45",
+      "path": "Models/Cabs/Multiple Fredman, Straight and 45/GuitarHack Between 45.wav",
+      "category": "metal"
+    },
+    {
+      "name": "GuitarHack Centre 45",
+      "path": "Models/Cabs/Multiple Fredman, Straight and 45/GuitarHack Centre 45.wav",
+      "category": "metal"
+    },
+    {
+      "name": "GuitarHack Edge 45",
+      "path": "Models/Cabs/Multiple Fredman, Straight and 45/GuitarHack Edge 45.wav",
+      "category": "metal"
+    },
+    {
+      "name": "Kalthallen V30 4x12 SM57 A",
+      "path": "Models/Cabs/Kalthallen/001a-SM57-V30-4x12.wav",
+      "category": "metal"
+    },
+    {
+      "name": "Kalthallen V30 4x12 SM57 B",
+      "path": "Models/Cabs/Kalthallen/002a-SM57-V30-4x12.wav",
+      "category": "metal"
+    },
+    {
+      "name": "ENGL 4x12 Between",
+      "path": "Models/Cabs/ENGL Standard/RSH ENGL 4x12 Between_dc.wav",
+      "category": "metal"
+    },
+    {
+      "name": "ENGL 4x12 Center",
+      "path": "Models/Cabs/ENGL Standard/RSH ENGL 4x12 Center_dc.wav",
+      "category": "metal"
+    },
+    {
+      "name": "Mesa Rectifier SM57",
+      "path": "Models/Cabs/Rectifier_Setup_da_impact/rectifier sm57_impact.wav",
+      "category": "metal"
+    },
+    {
+      "name": "Mesa Boogie 4x12 C414 On-Axis",
+      "path": "Models/Cabs/Mesa Boogie/4x12 - C414- On axis - near_dc.wav",
+      "category": "metal"
+    },
+    {
+      "name": "Orange Custom 4x12 SM57",
+      "path": "Models/Cabs/Orange_Custom_4x12/orange cust_sm57 1.wav",
+      "category": "rock"
+    },
+    {
+      "name": "Marshall JCM900 SM57",
+      "path": "Models/Cabs/Marshall_JCM900_Setup_the_sea/JCM900 1-sm57.wav",
+      "category": "rock"
+    },
+    {
+      "name": "Vox AC30 Bright MD441",
+      "path": "Models/Cabs/VOX_AC30_bright_channel/vox intern bright_441 on axis.wav",
+      "category": "clean"
+    },
+    {
+      "name": "Roland Jazz Chorus SM7",
+      "path": "Models/Cabs/Roland_Jazz Chorus/GK09 -jazz chorus sm7-02.wav",
+      "category": "clean"
+    }
+  ]
+}

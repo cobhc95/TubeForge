@@ -1,0 +1,148 @@
+#pragma once
+
+#include <juce_gui_extra/juce_gui_extra.h>
+#include "PluginProcessor.h"
+
+// The v1.2 window (drop zones, match graph with Match %, active-rig line, knobs) plus the v1.3 additions:
+// play buttons for the DI and the song, a button that removes the DI, and the song strip with one selected part.
+
+class DropZoneComponent : public juce::Component,
+                          public juce::FileDragAndDropTarget
+{
+public:
+    DropZoneComponent(const juce::String& title, juce::Colour accent);
+
+    void setSubtitle(const juce::String& text);
+    void setLoaded(bool loaded);
+    void setRightInset(int px) { rightInset_ = px; }      // room kept free for the buttons placed over the zone
+    std::function<void(const juce::File&)> onFileDropped;
+
+    void paint(juce::Graphics& g) override;
+    bool isInterestedInFileDrag(const juce::StringArray& files) override;
+    void fileDragEnter(const juce::StringArray&, int, int) override;
+    void fileDragExit(const juce::StringArray&) override;
+    void filesDropped(const juce::StringArray& files, int, int) override;
+
+private:
+    juce::String title_;
+    juce::String subtitle_;
+    juce::Colour accent_;
+    bool isDragOver_ = false;
+    bool isLoaded_ = false;
+    int rightInset_ = 0;
+};
+
+class SpectrumDisplayComponent : public juce::Component
+{
+public:
+    void setProfile(const tubforge::AmpCaptureProfile& p);
+    void paint(juce::Graphics& g) override;
+
+private:
+    tubforge::AmpCaptureProfile profile_;
+};
+
+// Round play / stop button.
+class PlayButton : public juce::Button
+{
+public:
+    PlayButton() : juce::Button("play") {}
+    void setPlaying(bool p) { if (p != playing_) { playing_ = p; repaint(); } }
+    void paintButton(juce::Graphics& g, bool over, bool down) override;
+
+private:
+    bool playing_ = false;
+};
+
+// The whole song with one selected part between two drag handles.
+class SongStrip : public juce::Component,
+                  public juce::FileDragAndDropTarget
+{
+public:
+    explicit SongStrip(TubForgeAudioProcessor& p) : processor_(p) {}
+    void setPeaks(WaveformPeaks p) { peaks_ = std::move(p); repaint(); }
+    std::function<void()> onSelectionChosen;        // after the player let go of a handle or the part
+    std::function<void(const juce::File&)> onFileDropped;
+
+    void paint(juce::Graphics& g) override;
+    void mouseMove(const juce::MouseEvent& e) override;
+    void mouseDown(const juce::MouseEvent& e) override;
+    void mouseDrag(const juce::MouseEvent& e) override;
+    void mouseUp(const juce::MouseEvent& e) override;
+    bool isInterestedInFileDrag(const juce::StringArray& files) override;
+    void filesDropped(const juce::StringArray& files, int, int) override;
+
+private:
+    enum Grab { None, StartEdge, EndEdge, Body };
+    Grab hit(float x) const;
+    float secToX(double s) const;
+    double xToSec(float x) const;
+    juce::Rectangle<float> wave() const { return getLocalBounds().toFloat().reduced(10.0f, 6.0f).withTrimmedTop(18.0f).withTrimmedBottom(14.0f); }
+
+    TubForgeAudioProcessor& processor_;
+    WaveformPeaks peaks_;
+    Grab grab_ = None;
+    double grabSec_ = 0.0, grabStart_ = 0.0, grabEnd_ = 0.0;
+};
+
+class TubForgeAudioProcessorEditor : public juce::AudioProcessorEditor,
+                                     private juce::Timer
+{
+public:
+    explicit TubForgeAudioProcessorEditor(TubForgeAudioProcessor&);
+    ~TubForgeAudioProcessorEditor() override;
+
+    void paint(juce::Graphics&) override;
+    void resized() override;
+
+private:
+    void timerCallback() override;
+    void setupKnob(juce::Slider& slider, juce::Label& label, const juce::String& name,
+                   const juce::String& paramId,
+                   std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>& att);
+    void browseForFile(bool isDi);
+    void refreshPresetList();
+
+    TubForgeAudioProcessor& processor_;
+
+    DropZoneComponent diDropZone_ { "1. DI GUITAR SIGNAL", juce::Colour(0xff38bdf8) };
+    DropZoneComponent targetDropZone_ { "2. TARGET SONG / AMP", juce::Colour(0xfff97316) };
+    PlayButton diPlayBtn_, songPlayBtn_;
+    SongStrip songStrip_ { processor_ };
+
+    juce::TextButton browseDiBtn_ { "Browse DI" };
+    juce::TextButton recordDiBtn_ { "REC DI" };
+    juce::TextButton clearDiBtn_ { juce::String::fromUTF8("\xc3\x97") };   // remove the DI
+    juce::TextButton browseTargetBtn_ { "Browse Song/Amp" };
+    juce::ComboBox targetModeBox_;                  // what the song is: auto detect, full mix, isolated amp track
+    juce::ComboBox engineModeBox_;                  // Pro NAM + RoFormer, or the fast built-in matcher
+    juce::ComboBox presetBox_;
+    juce::StringArray presetNames_;
+    int presetRefreshCountdown_ = 0;
+
+    juce::TextButton captureBtn_ { "CAPTURE TONE" };
+    juce::TextButton savePresetBtn_ { "Save Capture" };
+    juce::TextButton loadPresetBtn_ { "Load Capture" };
+    juce::TextButton loadCabBtn_ { "Load Cab IR" };
+    juce::ToggleButton cabToggle_ { "Cab IR" };
+
+    SpectrumDisplayComponent spectrumDisplay_;
+
+    juce::Slider inputKnob_, gateKnob_, gainKnob_, tightKnob_, bassKnob_, midKnob_, trebleKnob_, presenceKnob_, outputKnob_;
+    juce::Label inputLbl_, gateLbl_, gainLbl_, tightLbl_, bassLbl_, midLbl_, trebleLbl_, presenceLbl_, outputLbl_;
+
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>
+        inputAtt_, gateAtt_, gainAtt_, tightAtt_, bassAtt_, midAtt_, trebleAtt_, presenceAtt_, outputAtt_;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> cabAtt_;
+
+    std::unique_ptr<juce::FileChooser> fileChooser_;
+
+    float captureProgress_ = 0.0f;
+    juce::String statusText_, lastProfileStatus_;
+    juce::String rigBannerText_;
+    float inMeterDb_ = -60.0f;
+    float outMeterDb_ = -60.0f;
+    double lastSongSec_ = -1.0, lastDiSec_ = -1.0;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TubForgeAudioProcessorEditor)
+};

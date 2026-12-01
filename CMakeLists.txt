@@ -1,0 +1,99 @@
+cmake_minimum_required(VERSION 3.22)
+project(TubForgeUnified VERSION 1.3.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+include(FetchContent)
+
+# a JUCE copy in third_party/ is used when present (no download); otherwise JUCE 8.0.9 is fetched from GitHub
+if(EXISTS "${CMAKE_SOURCE_DIR}/third_party/JUCE/CMakeLists.txt" AND NOT FETCHCONTENT_SOURCE_DIR_JUCE)
+    set(FETCHCONTENT_SOURCE_DIR_JUCE "${CMAKE_SOURCE_DIR}/third_party/JUCE")
+endif()
+
+FetchContent_Declare(
+    JUCE
+    GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
+    GIT_TAG 8.0.9
+    GIT_SHALLOW TRUE
+)
+FetchContent_MakeAvailable(JUCE)
+
+set(TUBFORGE_FORMATS VST3 Standalone)
+if(APPLE)
+    list(APPEND TUBFORGE_FORMATS AU)
+endif()
+
+# Release builds (the GitHub downloads): file named TubeForge.vst3 and no path of this machine inside the plugin.
+# Local builds keep the file name the owner's REAPER projects use and find the engine in this folder.
+option(TUBFORGE_RELEASE "Build the public release" OFF)
+if(TUBFORGE_RELEASE)
+    set(TUBFORGE_FILE_NAME "TubeForge")
+else()
+    set(TUBFORGE_FILE_NAME "TubeForge - Unified")
+endif()
+
+juce_add_plugin(TubForge
+    COMPANY_NAME "TubeForge Audio"
+    BUNDLE_ID "com.tubeforge.unified"
+    IS_SYNTH FALSE
+    NEEDS_MIDI_INPUT FALSE
+    NEEDS_MIDI_OUTPUT FALSE
+    IS_MIDI_EFFECT FALSE
+    EDITOR_WANTS_KEYBOARD_FOCUS FALSE
+    COPY_PLUGIN_AFTER_BUILD FALSE
+    PLUGIN_MANUFACTURER_CODE Tbfg
+    PLUGIN_CODE TfUn
+    FORMATS ${TUBFORGE_FORMATS}
+    PRODUCT_NAME "${TUBFORGE_FILE_NAME}"
+    PLUGIN_NAME "TubeForge"
+    VST3_CATEGORIES "Fx" "Distortion"
+)
+
+target_sources(TubForge
+    PRIVATE
+        Source/PluginProcessor.cpp
+        Source/PluginEditor.cpp
+)
+
+target_include_directories(TubForge
+    PRIVATE
+        Source
+)
+
+target_compile_definitions(TubForge
+    PUBLIC
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        JUCE_VST3_CAN_REPLACE_VST2=0
+        JUCE_DISPLAY_SPLASH_SCREEN=0
+        JUCE_MODAL_LOOPS_PERMITTED=1
+)
+if(TUBFORGE_RELEASE)
+    target_compile_definitions(TubForge PUBLIC TUBFORGE_PRESETS_FOLDER="TubeForge")
+else()
+    target_compile_definitions(TubForge PUBLIC TUBFORGE_PROJECT_ROOT="${CMAKE_SOURCE_DIR}")
+endif()
+
+target_link_libraries(TubForge
+    PRIVATE
+        juce::juce_audio_utils
+        juce::juce_dsp
+    PUBLIC
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_lto_flags
+        juce::juce_recommended_warning_flags
+)
+
+# Offline bench of the REAL plugin processor (CPU use + output for null tests against the engine)
+juce_add_console_app(TubForgeBench PRODUCT_NAME "TubForgeBench")
+target_sources(TubForgeBench PRIVATE Tools/BenchMain.cpp Tools/UiTest.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp)
+target_include_directories(TubForgeBench PRIVATE Source)
+target_compile_definitions(TubForgeBench PRIVATE
+    JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_DISPLAY_SPLASH_SCREEN=0 JUCE_MODAL_LOOPS_PERMITTED=1
+    TUBFORGE_PROJECT_ROOT="${CMAKE_SOURCE_DIR}"
+    JucePlugin_Name="TubeForge" JucePlugin_VersionString="${PROJECT_VERSION}" JucePlugin_IsSynth=0 JucePlugin_WantsMidiInput=0 JucePlugin_ProducesMidiOutput=0
+    JucePlugin_IsMidiEffect=0 JucePlugin_EditorRequiresKeyboardFocus=0 JucePlugin_Build_Standalone=0)
+target_link_libraries(TubForgeBench PRIVATE juce::juce_audio_utils juce::juce_dsp
+    PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags)
