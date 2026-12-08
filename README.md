@@ -1,14 +1,91 @@
-﻿<img src="Resources/logo/tubeforge-128.png" width="96" alt="TubeForge logo">
+﻿<p align="center">
+  <img src="Resources/logo/tubeforge-128.png" width="110" alt="TubeForge logo">
+</p>
 
-# TubeForge
+<h1 align="center">TubeForge</h1>
 
-**Capture the guitar tone of a finished song, then play through it.**
+<p align="center">
+  <b>🎸 Get the guitar tone of any song you love, then play through it.</b><br>
+  Free · Windows · VST3 plugin <i>and</i> a program of its own · runs on your PC, no account, no cloud
+</p>
 
-TubeForge is a VST3 amp plugin for Windows, and a program of its own for playing without a DAW. You give it a recording of your own clean guitar (a DI) and a mixed song. It separates the guitar from the song, picks the closest of 41 real amp captures, and matches the cabinet and tone to the record. The result is a preset you play through live. Everything runs on your own computer: no account, no cloud, no upload.
+<p align="center">
+  <a href="https://github.com/cobhc95/TubeForge/releases/latest/download/TubeForge-Setup.exe"><b>⬇️ Download TubeForge</b></a>
+  &nbsp;·&nbsp;
+  <a href="#-download-and-install">📖 How to install</a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/cobhc95/TubeForge/releases/latest">🆕 What's new</a>
+</p>
 
 ![TubeForge window](docs/screenshots/window.png)
 
-## What it does
+## 🔥 What it does
+
+1. 🎙️ **Record your clean guitar** playing a riff, straight into TubeForge (or load a recording of it).
+2. 🎵 **Load the song** you want to sound like. TubeForge finds the part where your riff is.
+3. ⚡ **Press CAPTURE TONE.** It pulls the guitar out of the song, picks the closest of 41 real amps, and matches the cabinet and tone to the record.
+4. 🤘 **Play.** The result is a preset you play through live, with nine knobs to fine-tune it.
+
+Also inside:
+
+- 🚪 **Smart Gate:** a 4-band noise gate that kills hum and hiss without touching your tone.
+- 🏛️ **Reverb:** four real recorded rooms, from a studio to an arena.
+- 🎚️ **Tuner** on every tab, for guitar, 7/8-string and bass.
+- 💾 **Presets:** save the whole rig (gate, amp, knobs, reverb) in one click.
+- 🔌 **No DAW needed:** plug your guitar into your audio interface and play through the TubeForge program.
+
+![The TubeForge program](docs/screenshots/program.png)
+
+## ⬇️ Download and install
+
+You need: 💻 Windows 10 or 11 (64-bit) and 🔌 an audio interface for your guitar (or a DAW such as REAPER).
+
+### 1️⃣ Download these two files
+
+| | File | Size | |
+|---|---|---|---|
+| 🟠 | **[TubeForge-Setup.exe](https://github.com/cobhc95/TubeForge/releases/latest/download/TubeForge-Setup.exe)** | about 14 MB | always the newest version |
+| 📦 | **[TubeForge-Runtime-1.zip](https://github.com/cobhc95/TubeForge/releases/download/runtime-1/TubeForge-Runtime-1.zip)** | about 800 MB | only the first time |
+
+Click each name and it downloads. Both land in your **Downloads** folder, which is exactly where they should be:
+
+![The two files in Downloads](docs/screenshots/download-two-files.png)
+
+### 2️⃣ Don't unzip anything
+
+❌ Leave the `.zip` exactly as it is. The setup opens it by itself.
+
+### 3️⃣ Double-click `TubeForge-Setup.exe`
+
+🛡️ If Windows says *"Windows protected your PC"*, click **More info**, then **Run anyway**. (TubeForge is free and has no paid code-signing certificate, so Windows doesn't know it yet.)
+
+Then click **Next** through the setup. ✅ Nothing else is downloaded while it installs, and no admin rights are needed.
+
+### 4️⃣ Play! 🎸
+
+- **Without a DAW:** open **TubeForge** from the Start menu. Click **AUDIO**, pick your audio interface and the input your guitar is plugged into, then flip **STANDBY** to **ON**.
+- **In a DAW:** rescan your plugins and add **TubeForge** to a track.
+
+### 🔄 Updating later
+
+Download only **[TubeForge-Setup.exe](https://github.com/cobhc95/TubeForge/releases/latest/download/TubeForge-Setup.exe)** again and run it. You don't need the big zip again, unless that version's [release notes](https://github.com/cobhc95/TubeForge/releases/latest) say it needs a new runtime. Your captures and presets are kept.
+
+### 🆘 Something went wrong?
+
+| Problem | Fix |
+|---|---|
+| The setup says it can't find the runtime | Put `TubeForge-Runtime-1.zip` in the **same folder** as the setup (both in Downloads is fine), and don't unzip it. A browser's renamed copy such as `TubeForge-Runtime-1 (1).zip` works too. |
+| My DAW doesn't show TubeForge | Rescan plugins. The setup puts them in `%LOCALAPPDATA%\Programs\Common\VST3`, unless you chose another folder. |
+| I hear nothing in the program | Check that **STANDBY** is flipped to **ON**, and that the right input is chosen under **AUDIO**. The **IN** meter shows if your guitar is coming in. |
+| It's too quiet or too loud | The program follows your Windows volume. |
+
+To uninstall: Windows **Settings > Apps > Installed apps > TubeForge**. Your captures in Documents are kept.
+
+---
+
+# 📚 Everything in detail
+
+## How a capture works
 
 1. **Your DI.** Load a recording of your clean guitar playing the riff (or record it straight into the plugin with REC DI). The play button lets you hear it through the current rig, and the × removes it.
 2. **The song.** Load the mixed song (wav, mp3, flac). TubeForge finds where your riff is in the song and selects that part (15 to 45 seconds). Drag the edges or the whole part to choose another one; the play button plays the selected part.
@@ -87,8 +164,6 @@ The **Preset** bar under the title saves the whole of TubeForge in one file: the
 
 The setup can also install **TubeForge** as a program of its own (`TubeForge.exe`, in the Start menu): the same rig, played straight through your audio interface.
 
-![The TubeForge program](docs/screenshots/program.png)
-
 - **AUDIO** picks the interface (ASIO first, or Windows Audio), the one input your guitar is plugged into, the outputs, the sample rate and the buffer size. They're remembered, so the window opens by itself only on the first start.
 - **STANDBY** works like an amp's standby switch. The program starts on STANDBY and goes back to it while the audio settings are open: nothing you play reaches the rig until you flip it to **ON**. If the wrong input (a microphone, say) is chosen, it can't hiss or feed back through your speakers.
 - **IN and OUT** sit beside the switch: a tube that glows with the level and the peak in dB. IN shows your guitar on STANDBY too, so you can check the input before switching on.
@@ -125,23 +200,11 @@ Every capture keeps its **source** next to your presets, in `Documents\TubeForge
 - **The source stays on your PC.** It holds a piece of the recording, so it is a separate file and is never inside a preset: share the preset, keep the source. To retrain on another PC, copy the `.tubsource` into that PC's `Capture Sources` folder.
 - **Older captures** have no source. `Tools/update_capture.py old.tubforge your_di.wav new.tubforge` gives the amp inside one today's training (noise, chords) and keeps the tone; the amp choice and the cab match cannot be redone without the song.
 
-## Download
+## Install details
 
-Get them from the [Releases](../../releases) page. Windows 10 or 11, 64-bit, and a VST3 host (tested in REAPER) or, for the program, an audio interface.
-
-Download two files into the same folder (both in Downloads is fine) and run the setup. Don't unzip the runtime: the setup reads it from that folder. **Nothing is downloaded during setup**, so it also works on a computer with no internet.
-
-| File | What it holds | When you need it |
-|---|---|---|
-| `TubeForge-<version>-Setup.exe` | the plugins, the TubeForge program, the capture engine, the 41 stock amps and the stock presets (about 10 MB) | every version, from that version's release |
-| `TubeForge-Runtime-<n>.zip` | Python 3.12 with the engine's packages (PyTorch, audio-separator and others) and the guitar separation model (about 780 MB) | the first install, and when a version needs a new runtime. It has a release of its own, **TubeForge runtime &lt;n&gt;**. Each version's notes say at the top which runtime it needs and whether it's new, and the setup won't install with the wrong one: it names the file it needs. |
-
-- Choose what to install: the VST3 plugins, the program, or both (both are ticked to start with), and the folder for each. The plugins go to `%LOCALAPPDATA%\Programs\Common\VST3\` (`TubeForge.vst3` and `TubeForge Gate.vst3`) and the program to `%LOCALAPPDATA%\Programs\TubeForge` unless you pick other folders; the next update remembers your choice. The engine always goes to `%LOCALAPPDATA%\TubeForge Engine`.
-- No admin rights needed.
-- To update, run the new setup. If you already have the runtime it needs, you don't need the runtime file again. Once installed, the runtime zip can be deleted.
-- Uninstall: Windows Settings > Apps > Installed apps > TubeForge. Your captures in Documents are kept.
-
-The downloads are not code-signed, so Windows SmartScreen may warn the first time ("More info" > "Run anyway").
+- The setup asks what to install: the VST3 plugins, the program, or both (both are ticked), and the folder for each. The plugins go to `%LOCALAPPDATA%\Programs\Common\VST3\` (`TubeForge.vst3` and `TubeForge Gate.vst3`) and the program to `%LOCALAPPDATA%\Programs\TubeForge` unless you pick other folders; the next update remembers your choice. The engine always goes to `%LOCALAPPDATA%\TubeForge Engine`.
+- `TubeForge-Runtime-<n>.zip` holds Python 3.12 with the engine's packages (PyTorch, audio-separator and others) and the guitar separation model. It has a release of its own, **TubeForge runtime &lt;n&gt;**. Each version's notes say at the top which runtime it needs and whether it's new, and the setup won't install with the wrong one: it names the file it needs. Once installed, the zip can be deleted.
+- Every release also has the setup under its version's name (`TubeForge-<version>-Setup.exe`), the same file.
 
 ## Good to know
 
