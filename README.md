@@ -10,11 +10,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/cobhc95/TubeForge/releases/latest/download/TubeForge-Setup.exe"><b>⬇️ Download TubeForge</b></a>
+  <a href="https://github.com/cobhc95/TubeForge/releases/latest"><b>⬇️ Download TubeForge</b></a>
   &nbsp;·&nbsp;
-  <a href="#-download-and-install">📖 How to install</a>
-  &nbsp;·&nbsp;
-  <a href="https://github.com/cobhc95/TubeForge/releases/latest">🆕 What's new</a>
+  <a href="#install">📖 How to install</a>
 </p>
 
 ![TubeForge window](docs/screenshots/window.png)
@@ -36,18 +34,22 @@ Also inside:
 
 ![The TubeForge program](docs/screenshots/program.png)
 
+<a id="install"></a>
+
 ## ⬇️ Download and install
 
 You need: 💻 Windows 10 or 11 (64-bit) and 🔌 an audio interface for your guitar (or a DAW such as REAPER).
 
-### 1️⃣ Download these two files
+### 1️⃣ Download the two files
+
+👉 Open the **[latest release](https://github.com/cobhc95/TubeForge/releases/latest)** and scroll down to **Assets**. Click these two to download them:
 
 | | File | Size | |
 |---|---|---|---|
-| 🟠 | **[TubeForge-Setup.exe](https://github.com/cobhc95/TubeForge/releases/latest/download/TubeForge-Setup.exe)** | about 14 MB | always the newest version |
-| 📦 | **[TubeForge-Runtime-1.zip](https://github.com/cobhc95/TubeForge/releases/download/runtime-1/TubeForge-Runtime-1.zip)** | about 800 MB | only the first time |
+| 🟠 | **TubeForge-Setup.exe** | about 14 MB | the setup |
+| 📦 | **TubeForge-Runtime-1.zip** | about 800 MB | what the capture engine runs on (only needed the first time) |
 
-Click each name and it downloads. Both land in your **Downloads** folder, which is exactly where they should be:
+Both land in your **Downloads** folder, which is exactly where they should be:
 
 ![The two files in Downloads](docs/screenshots/download-two-files.png)
 
@@ -68,7 +70,7 @@ Then click **Next** through the setup. ✅ Nothing else is downloaded while it i
 
 ### 🔄 Updating later
 
-Download only **[TubeForge-Setup.exe](https://github.com/cobhc95/TubeForge/releases/latest/download/TubeForge-Setup.exe)** again and run it. You don't need the big zip again, unless that version's [release notes](https://github.com/cobhc95/TubeForge/releases/latest) say it needs a new runtime. Your captures and presets are kept.
+Download only **TubeForge-Setup.exe** from the **[latest release](https://github.com/cobhc95/TubeForge/releases/latest)** and run it. You don't need the big zip again, unless that version's [release notes](https://github.com/cobhc95/TubeForge/releases/latest) say it needs a new runtime. Your captures and presets are kept.
 
 ### 🆘 Something went wrong?
 

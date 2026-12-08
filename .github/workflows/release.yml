@@ -86,11 +86,15 @@ jobs:
                   Where-Object { $_ -notmatch '^Co-Authored-By:' }
           $notes = $top + @(
             '## Download', '',
-            "Run **TubeForge-Setup.exe** (the same file as TubeForge-$v-Setup.exe). It installs the TubeForge program (play without a DAW), the TubeForge and TubeForge Gate VST3 plugins, the capture engine and the 41 stock amps. You choose which.", '',
-            "**First install, or a new runtime?** Also download **TubeForge-Runtime-$n.zip** from [TubeForge runtime $n]($runtimeUrl). Don't unzip it: put it in the same folder as the setup (both in Downloads is fine) and run the setup, which reads it from there. Afterwards the zip can be deleted. It holds Python and the guitar separation model, so nothing is downloaded while installing.", '',
+            "1. Download **TubeForge-Setup.exe** and **TubeForge-Runtime-$n.zip** from the Assets below. Both land in Downloads: leave them there, and don't unzip the zip.", '',
+            "2. Double-click **TubeForge-Setup.exe**. It installs the TubeForge program (play without a DAW), the TubeForge and TubeForge Gate VST3 plugins, the capture engine and the 41 stock amps; you choose which. Nothing is downloaded while installing.", '',
+            "Updating, with TubeForge already installed? The setup alone is enough, unless the note at the top says this version needs a new runtime. (TubeForge-$v-Setup.exe is the same file as TubeForge-Setup.exe.)", '',
             '## What''s new'
           ) + $body
           $notes -join "`n" | Set-Content -Encoding utf8 notes.md
           # the same setup under a name without the version, so .../releases/latest/download/TubeForge-Setup.exe is always the newest
           Copy-Item "dist/TubeForge-$v-Setup.exe" dist/TubeForge-Setup.exe
-          gh release create $env:GITHUB_REF_NAME dist/TubeForge-Setup.exe "dist/TubeForge-$v-Setup.exe" --title "TubeForge $v" --notes-file notes.md --latest
+          # the runtime pack too (from its own release), so the newest release holds both files a first install needs
+          gh release download "runtime-$n" --pattern "TubeForge-Runtime-$n.zip" --dir dist
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          gh release create $env:GITHUB_REF_NAME dist/TubeForge-Setup.exe "dist/TubeForge-Runtime-$n.zip" "dist/TubeForge-$v-Setup.exe" --title "TubeForge $v" --notes-file notes.md --latest
