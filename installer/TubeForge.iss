@@ -115,7 +115,8 @@ begin
   if RuntimeNeeded and not FileExists(ExpandConstant('{src}\{#RuntimeZip}')) then
   begin
     MsgBox('TubeForge needs the engine runtime, {#RuntimeZip}.' + #13#10 + #13#10 +
-           'Download it from the same release page and put it in the same folder as this setup:' + #13#10 +
+           'Download it from the release "TubeForge runtime {#Runtime}" on TubeForge''s GitHub page' + #13#10 +
+           '(github.com/cobhc95/TubeForge/releases/tag/runtime-{#Runtime}) and put it in the same folder as this setup:' + #13#10 +
            ExpandConstant('{src}') + #13#10 + #13#10 + 'Then run the setup again. Nothing is downloaded by the setup itself.',
            mbError, MB_OK);
     Result := False;

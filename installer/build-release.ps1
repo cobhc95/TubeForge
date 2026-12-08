@@ -5,16 +5,24 @@
 # made by make-runtime-pack.ps1) in the same folder: upload that once, and again only when its number changes.
 # Needs Inno Setup 7 (ISCC.exe). First:
 #   cmake -S . -B build-release -DTUBFORGE_RELEASE=ON ; cmake --build build-release --config Release --target TubForge_VST3 TubeForgeGate_VST3
-param([string]$Version = "0.1.11")
+# The version is the one in CMakeLists.txt (project VERSION), so the setup, the plugin and the tag always agree.
+# Also run by GitHub Actions (.github/workflows/release.yml) on every pushed version tag.
+param([string]$Version = "")
 $ErrorActionPreference = "Stop"
 $root  = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+if (-not $Version) {
+    $m = Select-String -Path (Join-Path $root "CMakeLists.txt") -Pattern 'project\(\S+\s+VERSION\s+([0-9.]+)' | Select-Object -First 1
+    if (-not $m) { throw "No project VERSION in CMakeLists.txt" }
+    $Version = $m.Matches[0].Groups[1].Value
+}
 $vst3  = Join-Path $root "build-release\TubForge_artefacts\Release\VST3\TubeForge.vst3"
 $gate  = Join-Path $root "build-release\TubeForgeGate_artefacts\Release\VST3\TubeForge Gate.vst3"
 $dist  = Join-Path $root "dist"
+if (-not (Test-Path (Join-Path $root "Captures\Amps\*.nam"))) { throw "Captures\Amps has no amps: the setup would install none" }
 foreach ($p in $vst3, $gate) { if (-not (Test-Path $p)) { throw "Release plugin not found: $p (build it first, see the top of this script)" } }
 
-$iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 7\ISCC.exe", "$env:ProgramFiles\Inno Setup 7\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 7\ISCC.exe") |
-        Where-Object { Test-Path $_ } | Select-Object -First 1
+$iscc = @($env:ISCC, "$env:LOCALAPPDATA\Programs\Inno Setup 7\ISCC.exe", "$env:ProgramFiles\Inno Setup 7\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 7\ISCC.exe") |
+        Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
 if (-not $iscc) { throw "Inno Setup 7 (ISCC.exe) not found" }
 
 Remove-Item -Recurse -Force $dist -ErrorAction SilentlyContinue

@@ -177,7 +177,7 @@ void ReverbPanel::resized()
     auto area = getLocalBounds().reduced(16, 12);
     topBar_ = area.removeFromTop(44);
     area.removeFromTop(10);
-    knobs_ = area.removeFromBottom(250);
+    knobs_ = area.removeFromBottom(268);
     area.removeFromBottom(10);
     graph_ = area;
 
@@ -188,9 +188,11 @@ void ReverbPanel::resized()
     presetRow_->setBounds(t.removeFromRight(250));
 
     auto k = knobs_.reduced(10, 8);
-    const int rowH = k.getHeight() / 2;
+    const int gap = 14;                                       // keeps a row's values clear of the next row's names
+    const int rowH = (k.getHeight() - gap) / 2;
     for (int row = 0; row < 2; ++row)
     {
+        if (row > 0) k.removeFromTop(gap);
         auto r = k.removeFromTop(rowH);
         const int w = r.getWidth() / 5;
         for (int c = 0; c < 5; ++c)

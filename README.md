@@ -66,6 +66,8 @@ A room after the amp, on the **Reverb** tab. It's off in a new TubeForge and use
 
 - **Four rooms:** Room, Studio, Hall and Stadium. Each is a synthetic room model, not a recording: early reflections from the room's walls (an image-source model heard through two angled microphones), then a dense tail that dies away at its own rate in each octave, like a real room with air and soft surfaces.
 - **Controls:** mix, decay (0.2 to 12 s), size, pre-delay, damping, bass decay, low cut and high cut (on the reverb only), width and early reflections. A graph shows the room's decay and how long each octave rings.
+![Reverb tab](docs/screenshots/reverb-tab.png)
+
 - **Presets:** 11 stock rooms (Small Room to Ambient Wash) in `Documents\TubeForge\Reverb Presets`, plus your own.
 - **How it's heard:** a zero-latency convolution that crossfades to the new room when you change a setting (the room is rebuilt in the background in 40 to 370 ms). About 3.5 % of one CPU core while on (bench: `TubForgeBench --reverb-test`).
 
@@ -90,7 +92,7 @@ The **Captures** tab lists every amp the engine can pick from (stock and yours),
 To add your own amp captures:
 
 1. Get NAM amp captures (`.nam` files), for example from [TONE3000](https://www.tone3000.com), or make your own. Use captures of the amp alone, without a cabinet: TubeForge matches the cabinet itself. WaveNet captures (most of them today) work; LSTM ones are listed as not usable.
-2. Put them in `Documents\TubeForge\Captures\My amps` (the tab's **Open folder** button opens it), or press **Add filesâ€¦**.
+2. Put them in `Documents\TubeForge\Captures\My amps` (the tab's **Open folder** button opens it), or press **Add files…**.
 3. Press **Refresh**. The next CAPTURE TONE tries them along with the stock amps and picks the closest.
 
 A preset keeps its amp inside it, so it still plays if you later remove the `.nam` file.
@@ -107,19 +109,17 @@ Every capture keeps its **source** next to your presets, in `Documents\TubeForge
 
 Get them from the [Releases](../../releases) page. Windows 10 or 11, 64-bit, and a VST3 host (tested in REAPER).
 
-Download two files into the same folder and run the setup. **Nothing is downloaded during setup**, so it also works on a computer with no internet.
+Download two files into the same folder (both in Downloads is fine) and run the setup. Don't unzip the runtime: the setup reads it from that folder. **Nothing is downloaded during setup**, so it also works on a computer with no internet.
 
 | File | What it holds | When you need it |
 |---|---|---|
-| `TubeForge-<version>-Setup.exe` | the plugins, the capture engine, the 41 stock amps and the stock presets (about 12 MB) | every version |
-| `TubeForge-Runtime-<n>.zip` | Python 3.12 with the engine's packages (PyTorch, audio-separator and others) and the guitar separation model | the first install, and when a new version needs a newer runtime (the setup tells you) |
+| `TubeForge-<version>-Setup.exe` | the plugins, the capture engine, the 41 stock amps and the stock presets (about 10 MB) | every version, from that version's release |
+| `TubeForge-Runtime-<n>.zip` | Python 3.12 with the engine's packages (PyTorch, audio-separator and others) and the guitar separation model (about 780 MB) | the first install, and when a version needs a new runtime. It has a release of its own, **TubeForge runtime &lt;n&gt;**. Each version's notes say at the top which runtime it needs and whether it's new, and the setup won't install with the wrong one: it names the file it needs. |
 
 - Installs to `%LOCALAPPDATA%\Programs\Common\VST3\` (`TubeForge.vst3` and `TubeForge Gate.vst3`) and `%LOCALAPPDATA%\TubeForge Engine`.
 - No admin rights needed.
-- To update, run the new setup. If you already have the runtime it needs, you don't need the runtime file again.
+- To update, run the new setup. If you already have the runtime it needs, you don't need the runtime file again. Once installed, the runtime zip can be deleted.
 - Uninstall: Windows Settings > Apps > Installed apps > TubeForge. Your captures in Documents are kept.
-
-`TubeForge-Captures-<version>.zip` is the Captures pack on its own: unzip it into `%LOCALAPPDATA%\TubeForge Engine` to update the stock amps and presets.
 
 The downloads are not code-signed, so Windows SmartScreen may warn the first time ("More info" > "Run anyway").
 
@@ -149,7 +149,7 @@ powershell -ExecutionPolicy Bypass -File installer\build-release.ps1
 powershell -ExecutionPolicy Bypass -File installer\make-runtime-pack.ps1
 ```
 
-The 41 stock amps are not in this repository; they come with the setup. Before building the setup, copy `Captures\Amps` from an installed TubeForge (`%LOCALAPPDATA%\TubeForge Engine\Captures\Amps`) into the repository.
+Releases are built by GitHub Actions (`.github/workflows/release.yml`): raise `VERSION` in `CMakeLists.txt`, push, then push the tag `v<version>`. The setup is built on a clean Windows machine and published with the tag's commit message as its notes. **Actions > Release > Run workflow** builds a setup without releasing it.
 
 `build-release.ps1` writes the setup to `dist\`. `make-runtime-pack.ps1` writes `TubeForge-Runtime-<n>.zip` to `dist-runtime\`. Only rebuild the runtime pack when Python, `installer/requirements.txt` or the separation model change; when you do, raise the number in `installer/runtime-version.txt`. The capture engine is in `Tools\tubforge_engine.py` (Python); the plugin runs it in the background and loads the preset it writes.
 

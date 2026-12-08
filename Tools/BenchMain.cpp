@@ -6,6 +6,8 @@
 //        TubForgeBench --state-test <preset.tubforge> <di.wav> <song.wav>   (host reset and the DI remove button)
 //        TubForgeBench --swap-test <presetA> <presetB> <di.wav> [rate=48000]   (a new capture loaded while audio runs)
 #include "PluginProcessor.h"
+#include "PluginEditor.h"
+#include "reverb/ReverbPanel.h"
 int runUiTest(int argc, char** argv);
 int runGateTest(int argc, char** argv);
 int runSnapGate(int argc, char** argv);
@@ -24,14 +26,33 @@ static int runSnap(char** argv)
     TubForgeAudioProcessor p;
     p.setPlayConfigDetails(2, 2, 48000.0, 512);
     p.prepareToPlay(48000.0, 512);
-    p.loadProfileFromFile(juce::File(juce::String(argv[2])));
+    // README pictures: TF_SNAP_TAB = 0 rig, 1 gate, 2 captures, 3 reverb; TF_SNAP_REVERB = a stock reverb preset to turn
+    // on; TF_SNAP_PROGRAM = a program saved (in the bench's documents folder) and shown as chosen
+    const juce::File presetFile { juce::String(argv[2]) };
+    if (!p.loadPresetByName(presetFile.getFileNameWithoutExtension()))
+        p.loadProfileFromFile(presetFile);
+    if (const auto t = juce::SystemStats::getEnvironmentVariable("TF_SNAP_TAB", {}); t.isNotEmpty())
+        p.apvts.state.setProperty("uiTab", t.getIntValue(), nullptr);
+    if (const auto rv = juce::SystemStats::getEnvironmentVariable("TF_SNAP_REVERB", {}); rv.isNotEmpty())
+    {
+        tubforge::reverb::seedStockPresets(p.apvts);
+        tubforge::presetstore::apply(p.apvts, tubforge::reverb::presetIds(), tubforge::presetstore::folder("Reverb Presets").getChildFile(rv + ".xml"));
+        p.apvts.state.setProperty("preset_ReverbPresets", rv, nullptr);
+        p.apvts.getParameter("rvOn")->setValueNotifyingHost(1.0f);
+        for (int i = 0; i < 300 && !p.isReverbReady(); ++i) juce::Thread::sleep(20);
+    }
+    if (const auto pr = juce::SystemStats::getEnvironmentVariable("TF_SNAP_PROGRAM", {}); pr.isNotEmpty())
+        p.saveProgram(pr);
     juce::String err;
     p.loadDiFile(juce::File(juce::String(argv[3])), err);
     p.loadTargetFile(juce::File(juce::String(argv[4])), err);
     std::unique_ptr<juce::AudioProcessorEditor> ed(p.createEditor());
     ed->setVisible(true);
+    ed->setSize(TubForgeAudioProcessorEditor::kViewW, TubForgeAudioProcessorEditor::kViewH);     // full size, whatever the screen
     for (int i = 0; i < 900 && !(p.getCaptureStatus().startsWith("Ready") || p.getCaptureStatus().startsWith("Your riff")); ++i)          // riff search (waits up to 90 s)
         juce::MessageManager::getInstance()->runDispatchLoopUntil(100);
+    if (juce::SystemStats::getEnvironmentVariable("TF_SNAP_TAB", {}).isNotEmpty())
+        p.loadPresetByName(presetFile.getFileNameWithoutExtension());     // README pictures: the status names the preset
     juce::MessageManager::getInstance()->runDispatchLoopUntil(1500);
     {   // play 2.3 s of the DI through the plugin so the tuner and the meters show something
         juce::AudioFormatManager fm; fm.registerBasicFormats();

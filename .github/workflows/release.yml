@@ -1,0 +1,94 @@
+# Builds the TubeForge setup on a clean Windows machine.
+#   Push a tag v<version> (it must match project VERSION in CMakeLists.txt): the setup is built and published as a
+#   GitHub release, with the tag's commit message as the release notes.
+#   Run it by hand (Actions > Release > Run workflow): the setup is built and kept as a download on the run, no release.
+# The runtime pack (Python, packages, separation model; installer/make-runtime-pack.ps1) is not built here: it lives in
+# its own release, runtime-<n>, and only changes when installer/runtime-version.txt does.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  setup:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # the previous version's tag: did the runtime pack change?
+
+      - name: Version
+        id: ver
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path CMakeLists.txt -Pattern 'project\(\S+\s+VERSION\s+([0-9.]+)').Matches[0].Groups[1].Value
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$v") {
+            throw "The tag $env:GITHUB_REF_NAME does not match the version in CMakeLists.txt ($v)"
+          }
+          $runtime = (Get-Content installer/runtime-version.txt -Raw).Trim()
+          # the runtime of the version before: a version that needs a new runtime says so at the top of its notes
+          $prev = git describe --tags --abbrev=0 --match 'v*' "$env:GITHUB_SHA^" 2>$null
+          $prevRuntime = if ($prev) { (git show "${prev}:installer/runtime-version.txt" 2>$null | Out-String).Trim() } else { '' }
+          $newRuntime = if ($prevRuntime -ne $runtime) { 'true' } else { 'false' }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          "runtime=$runtime" >> $env:GITHUB_OUTPUT
+          "newruntime=$newRuntime" >> $env:GITHUB_OUTPUT
+          Write-Host "TubeForge $v, runtime pack $runtime (version before: $prev, runtime '$prevRuntime'; new runtime: $newRuntime)"
+
+      - name: Install Inno Setup 7
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:RUNNER_TEMP 'innosetup.exe'
+          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe' -OutFile $exe
+          Start-Process $exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-' -Wait
+          $iscc = Get-ChildItem 'C:\Program Files\Inno Setup 7\ISCC.exe', 'C:\Program Files (x86)\Inno Setup 7\ISCC.exe',
+                                "$env:LOCALAPPDATA\Programs\Inno Setup 7\ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $iscc) { throw 'ISCC.exe not found after installing Inno Setup 7' }
+          "ISCC=$($iscc.FullName)" >> $env:GITHUB_ENV
+
+      - name: Build the plugins
+        shell: pwsh
+        run: |
+          cmake -S . -B build-release -A x64 -DTUBFORGE_RELEASE=ON
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build-release --config Release --target TubForge_VST3 TubeForgeGate_VST3 --parallel
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Build the setup
+        shell: pwsh
+        run: ./installer/build-release.ps1 -Version '${{ steps.ver.outputs.version }}'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TubeForge-${{ steps.ver.outputs.version }}
+          path: dist/*
+
+      - name: Publish the release
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = '${{ steps.ver.outputs.version }}'; $n = '${{ steps.ver.outputs.runtime }}'
+          $runtimeUrl = "https://github.com/$env:GITHUB_REPOSITORY/releases/tag/runtime-$n"
+          $top = if ('${{ steps.ver.outputs.newruntime }}' -eq 'true') {
+            @("> [!IMPORTANT]", "> **This version needs a new runtime: TubeForge-Runtime-$n.zip.** Everyone, including people who already have TubeForge, must download it from [TubeForge runtime $n]($runtimeUrl) and put it next to the setup. The setup will not install without it.", '')
+          } else {
+            @("> [!NOTE]", "> Same runtime as the version before (**runtime $n**). If TubeForge is already installed, the setup alone is enough.", '')
+          }
+          $body = (git log -1 --format=%B $env:GITHUB_SHA) -split "`n" | Select-Object -Skip 1 |
+                  Where-Object { $_ -notmatch '^Co-Authored-By:' }
+          $notes = $top + @(
+            '## Download', '',
+            "Run **TubeForge-$v-Setup.exe**. It installs the TubeForge and TubeForge Gate plugins, the capture engine and the 41 stock amps.", '',
+            "**First install, or a new runtime?** Also download **TubeForge-Runtime-$n.zip** from [TubeForge runtime $n]($runtimeUrl). Don't unzip it: put it in the same folder as the setup (both in Downloads is fine) and run the setup, which reads it from there. Afterwards the zip can be deleted. It holds Python and the guitar separation model, so nothing is downloaded while installing.", '',
+            '## What''s new'
+          ) + $body
+          $notes -join "`n" | Set-Content -Encoding utf8 notes.md
+          gh release create $env:GITHUB_REF_NAME "dist/TubeForge-$v-Setup.exe" --title "TubeForge $v" --notes-file notes.md --latest
