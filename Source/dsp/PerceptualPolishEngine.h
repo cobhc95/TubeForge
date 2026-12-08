@@ -5,6 +5,8 @@
 #include <cmath>
 #include <vector>
 
+#include "SlidingMax.h"
+
 namespace tubforge
 {
 
@@ -279,10 +281,7 @@ public:
             tlHiB0_ = k2 / (1.0 + k2); tlHiA1_ = (k2 - 1.0) / (k2 + 1.0);
         }
         // 16 ms peak hold before both envelopes, so a held low note gives a steady gain (no ripple at the note's pitch)
-        holdWin_ = std::max(1, static_cast<int>(std::lround(0.016 * sr_)));
-        holdCap_ = holdWin_ + 1;
-        holdVal_.assign(static_cast<size_t>(holdCap_), 0.0);
-        holdIdx_.assign(static_cast<size_t>(holdCap_), 0);
+        hold_.prepare(static_cast<int>(std::lround(0.016 * sr_)));
         load(p_);
         reset();
     }
@@ -294,8 +293,7 @@ public:
         lpState_ = tpS1_ = tpS2_ = 0.0;
         tlHp_.reset(); tlLp_.reset();
         tlEnv_ = tlLoS_ = tlHiS_ = 0.0;
-        holdHead_ = holdTail_ = 0;
-        holdN_ = 0;
+        hold_.reset();
     }
 
     void load(const ArticulationParams& p) noexcept
@@ -413,27 +411,10 @@ private:
         q.a1 = (-2.0 * c) / a0; q.a2 = (1.0 - alpha) / a0;
     }
 
-    // Maximum of the last holdWin_ samples (monotonic deque in a ring buffer, amortised O(1), no allocation here)
-    inline double slidingMax(double x) noexcept
-    {
-        if (holdCap_ < 2) return x;
-        while (holdHead_ != holdTail_)
-        {
-            const int last = (holdTail_ + holdCap_ - 1) % holdCap_;
-            if (holdVal_[static_cast<size_t>(last)] <= x) holdTail_ = last; else break;
-        }
-        holdVal_[static_cast<size_t>(holdTail_)] = x;
-        holdIdx_[static_cast<size_t>(holdTail_)] = holdN_;
-        holdTail_ = (holdTail_ + 1) % holdCap_;
-        if (holdIdx_[static_cast<size_t>(holdHead_)] <= holdN_ - holdWin_) holdHead_ = (holdHead_ + 1) % holdCap_;
-        ++holdN_;
-        return holdVal_[static_cast<size_t>(holdHead_)];
-    }
+    // Maximum of the last 16 ms
+    inline double slidingMax(double x) noexcept { return hold_.ready() ? hold_.push(x) : x; }
 
-    std::vector<double> holdVal_;
-    std::vector<long long> holdIdx_;
-    int holdWin_ = 1, holdCap_ = 0, holdHead_ = 0, holdTail_ = 0;
-    long long holdN_ = 0;
+    SlidingMax<double> hold_;
 
     double sr_ = 44100.0;
     ArticulationParams p_;

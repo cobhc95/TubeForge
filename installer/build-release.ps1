@@ -1,86 +1,49 @@
-# Builds the two downloads from a release build of the plugin:
-#   dist\TubeForge-<ver>-Setup.exe     (self-extracting installer made with Windows' own IExpress)
-#   dist\TubeForge-<ver>-Portable.zip  (unzip anywhere, run "Set up the engine.cmd" once)
-# First: cmake -S . -B build-release -DTUBFORGE_RELEASE=ON ; cmake --build build-release --config Release --target TubForge_VST3 TubeForgeGate_VST3
-param([string]$Version = "0.1.5")
+﻿# Builds the setup from a release build of the plugin:
+#   dist\TubeForge-<ver>-Setup.exe     (Inno Setup wizard: plugins, engine scripts, stock amps and presets; installs offline)
+#   dist\TubeForge-Captures-<ver>.zip  (the Captures pack on its own)
+# On a first install the setup also needs dist-runtime\TubeForge-Runtime-<n>.zip (Python, packages, separation model;
+# made by make-runtime-pack.ps1) in the same folder: upload that once, and again only when its number changes.
+# Needs Inno Setup 7 (ISCC.exe). First:
+#   cmake -S . -B build-release -DTUBFORGE_RELEASE=ON ; cmake --build build-release --config Release --target TubForge_VST3 TubeForgeGate_VST3
+param([string]$Version = "0.1.11")
 $ErrorActionPreference = "Stop"
 $root  = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $vst3  = Join-Path $root "build-release\TubForge_artefacts\Release\VST3\TubeForge.vst3"
-$dist  = Join-Path $root "dist"
 $gate  = Join-Path $root "build-release\TubeForgeGate_artefacts\Release\VST3\TubeForge Gate.vst3"
+$dist  = Join-Path $root "dist"
 foreach ($p in $vst3, $gate) { if (-not (Test-Path $p)) { throw "Release plugin not found: $p (build it first, see the top of this script)" } }
+
+$iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 7\ISCC.exe", "$env:ProgramFiles\Inno Setup 7\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 7\ISCC.exe") |
+        Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $iscc) { throw "Inno Setup 7 (ISCC.exe) not found" }
 
 Remove-Item -Recurse -Force $dist -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $dist | Out-Null
 
-# the engine files both downloads carry (no Python, packages or models: engine-setup.ps1 fetches those)
-function Copy-Engine($dest) {
-    New-Item -ItemType Directory -Force (Join-Path $dest "Tools"), (Join-Path $dest "Models\User_NAMs") | Out-Null   # User_NAMs: drop your own .nam captures here
-    foreach ($f in "tubforge_engine.py", "find_riff.py", "articulation.py", "tf_metrics.py", "tone_level.py", "trust_mask.py") {
-        Copy-Item (Join-Path $root "Tools\$f") (Join-Path $dest "Tools")
-    }
-    Copy-Item (Join-Path $root "Models\bank_config.json") (Join-Path $dest "Models")
-    Copy-Item (Join-Path $root "Presets") $dest -Recurse          # stock presets
-    Copy-Item (Join-Path $root "installer\requirements.txt"), (Join-Path $root "installer\engine-setup.ps1"), (Join-Path $root "installer\uninstall.ps1") $dest
+# ---- what the setup installs (Python, packages and the separation model are in the runtime pack)
+$stage  = Join-Path $dist "stage"
+$engine = Join-Path $stage "TubeForge Engine"
+New-Item -ItemType Directory -Force (Join-Path $engine "Tools"), (Join-Path $engine "Models") | Out-Null
+Copy-Item $vst3, $gate $stage -Recurse
+foreach ($f in "tubforge_engine.py", "find_riff.py", "articulation.py", "tf_metrics.py", "tone_level.py", "trust_mask.py",
+                "amp_clean.py", "amp_finetune.py", "fizz_meter.py", "real_cab.py", "chord_meter.py") {
+    Copy-Item (Join-Path $root "Tools\$f") (Join-Path $engine "Tools")
 }
+Copy-Item (Join-Path $root "Models\bank_config.json") (Join-Path $engine "Models")
+Copy-Item (Join-Path $root "Captures") $engine -Recurse          # the Captures pack: stock amps, stock presets, credits, licence
+Copy-Item (Join-Path $root "installer\runtime-version.txt"), (Join-Path $root "installer\engine-setup.ps1") $engine
 
-# ---- portable
-$port = Join-Path $dist "TubeForge-$Version-Portable"
-New-Item -ItemType Directory -Force $port | Out-Null
-Copy-Item $vst3, $gate $port -Recurse
-Copy-Engine (Join-Path $port "TubeForge Engine")
-Remove-Item (Join-Path $port "TubeForge Engine\uninstall.ps1")
-Copy-Item (Join-Path $root "installer\Set up the engine.cmd") $port
-Copy-Item (Join-Path $root "installer\README-portable.txt") (Join-Path $port "README.txt")
-Compress-Archive -Path $port -DestinationPath (Join-Path $dist "TubeForge-$Version-Portable.zip") -CompressionLevel Optimal
+# ---- the Captures pack on its own: unzip into the engine folder to update it
+Compress-Archive -Path (Join-Path $root "Captures") -DestinationPath (Join-Path $dist "TubeForge-Captures-$Version.zip") -CompressionLevel Optimal
 
-# ---- setup
-$stage = Join-Path $dist "setup-stage"
-$pay   = Join-Path $stage "payload"
-New-Item -ItemType Directory -Force $pay | Out-Null
-Copy-Item $vst3, $gate $pay -Recurse
-Copy-Engine (Join-Path $pay "TubeForge Engine")
-Compress-Archive -Path (Join-Path $pay "*") -DestinationPath (Join-Path $stage "payload.zip") -CompressionLevel Optimal
-Copy-Item (Join-Path $root "installer\install.ps1") $stage
-$exe = Join-Path $dist "TubeForge-$Version-Setup.exe"
-$sed = @"
-[Version]
-Class=IEXPRESS
-SEDVersion=3
-[Options]
-PackagePurpose=InstallApp
-ShowInstallProgramWindow=1
-HideExtractAnimation=1
-UseLongFileName=1
-InsideCompressed=0
-CAB_FixedSize=0
-CAB_ResvCodeSigning=0
-RebootMode=N
-InstallPrompt=
-DisplayLicense=
-FinishMessage=
-TargetName=$exe
-FriendlyName=TubeForge $Version Setup
-AppLaunched=powershell.exe -NoProfile -ExecutionPolicy Bypass -File install.ps1
-PostInstallCmd=<None>
-AdminQuietInstCmd=
-UserQuietInstCmd=
-SourceFiles=SourceFiles
-[Strings]
-FILE0="install.ps1"
-FILE1="payload.zip"
-[SourceFiles]
-SourceFiles0=$stage\
-[SourceFiles0]
-%FILE0%=
-%FILE1%=
-"@
-$sedFile = Join-Path $stage "setup.sed"
-Set-Content -Path $sedFile -Value $sed -Encoding ASCII
-& "$env:WINDIR\System32\iexpress.exe" /N /Q $sedFile | Out-Null
-$t0 = Get-Date
-while (-not (Test-Path $exe) -and ((Get-Date) - $t0).TotalSeconds -lt 120) { Start-Sleep -Milliseconds 500 }
-if (-not (Test-Path $exe)) { throw "IExpress did not produce $exe" }
-Remove-Item -Recurse -Force $stage, $port
+# ---- the setup
+$runtime = (Get-Content (Join-Path $root "installer\runtime-version.txt") -Raw).Trim()
+& $iscc /Q "/DAppVersion=$Version" "/DRuntime=$runtime" "/DStageDir=$stage" "/DOutputDir=$dist" (Join-Path $root "installer\TubeForge.iss")
+if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed (exit code $LASTEXITCODE)" }
+Remove-Item -Recurse -Force $stage
 
-Get-ChildItem $dist | ForEach-Object { "{0}  {1:N1} MB  sha256 {2}" -f $_.Name, ($_.Length / 1MB), (Get-FileHash $_.FullName).Hash.ToLower() }
+$runtimePack = Join-Path $root "dist-runtime\TubeForge-Runtime-$runtime.zip"
+if (Test-Path $runtimePack) { Write-Host "Runtime pack for this setup: $runtimePack" }
+else { Write-Host "Runtime pack $runtime not built yet: run installer\make-runtime-pack.ps1" -ForegroundColor Yellow }
+
+Get-ChildItem $dist -File | ForEach-Object { "{0}  {1:N1} MB  sha256 {2}" -f $_.Name, ($_.Length / 1MB), (Get-FileHash $_.FullName).Hash.ToLower() }

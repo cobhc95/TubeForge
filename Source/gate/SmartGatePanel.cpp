@@ -41,7 +41,7 @@ SmartGatePanel::SmartGatePanel(juce::AudioProcessorValueTreeState& state, SmartG
 
     autoBox_.setColour(juce::ToggleButton::textColourId, kText);
     autoBox_.setColour(juce::ToggleButton::tickColourId, kCyan);
-    autoBox_.setTooltip("Follows the noise floor of each band by itself. Off = uses the noise you taught it with Learn noise.");
+    autoBox_.setTooltip("Follows the noise floor of each band by itself. Off = uses the noise you taught it with Learn noise (until you teach it, it follows by itself).");
     addAndMakeVisible(autoBox_);
     autoAtt_ = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(state_, "sgAuto", autoBox_);
 
@@ -50,6 +50,7 @@ SmartGatePanel::SmartGatePanel(juce::AudioProcessorValueTreeState& state, SmartG
     learnBtn_.setTooltip("Stop playing and press: the next 2 seconds are measured as your noise.");
     learnBtn_.onClick = [this] { gate_.startLearning(); };
     addAndMakeVisible(learnBtn_);
+    addAndMakeVisible(presetRow_);
 
     setupKnob(thresholdKnob_, thresholdLbl_, "THRESHOLD", "sgThreshold", thresholdAtt_);
     thresholdKnob_.textFromValueFunction = [](double v) { return "+" + juce::String(v, 1) + " dB over noise"; };
@@ -77,7 +78,7 @@ SmartGatePanel::SmartGatePanel(juce::AudioProcessorValueTreeState& state, SmartG
 
     shownLevel_.fill(-120.0f);
     seenLearned_ = gate_.learnedCount();
-    startTimerHz(30);
+    // the meters' timer runs only while the panel is shown (visibilityChanged)
 }
 
 SmartGatePanel::~SmartGatePanel() { stopTimer(); }
@@ -157,6 +158,7 @@ void SmartGatePanel::resized()
     autoBox_.setBounds(t.removeFromLeft(190));
     t.removeFromLeft(10);
     learnBtn_.setBounds(t.removeFromLeft(140));
+    presetRow_.setBounds(t.removeFromRight(300));
 
     auto k = knobs_.reduced(10, 10);
     const int w = k.getWidth() / 5;
@@ -174,6 +176,93 @@ void SmartGatePanel::resized()
     toneSwitch_.setBounds(c.withSizeKeepingCentre(60, 40).translated(0, -8));
 }
 
+juce::Rectangle<float> SmartGatePanel::plotArea() const
+{
+    return graph_.reduced(14, 0).withTrimmedTop(32).withTrimmedBottom(44).withTrimmedLeft(36).toFloat();
+}
+
+juce::Rectangle<float> SmartGatePanel::column(int k) const
+{
+    const auto plot = plotArea();
+    const float colW = plot.getWidth() / SmartGate::kBands;
+    return { plot.getX() + k * colW + 10.0f, plot.getY(), colW - 20.0f, plot.getHeight() };
+}
+
+float SmartGatePanel::yOf(float db) const
+{
+    const auto plot = plotArea();
+    const float n = (juce::jlimit(kBottomDb, kTopDb, db) - kTopDb) / (kBottomDb - kTopDb);
+    return plot.getY() + n * plot.getHeight();
+}
+
+float SmartGatePanel::dbAt(float y) const
+{
+    const auto plot = plotArea();
+    return kTopDb + (y - plot.getY()) / plot.getHeight() * (kBottomDb - kTopDb);
+}
+
+int SmartGatePanel::lineHit(juce::Point<float> p) const
+{
+    for (int k = 0; k < SmartGate::kBands; ++k)
+        if (column(k).contains(p) && std::abs(p.y - yOf(shownThr_[k])) <= 7.0f)
+            return k;
+    return -1;
+}
+
+float SmartGatePanel::bandAdj(int k) const
+{
+    return state_.getRawParameterValue("sgAdj" + juce::String(k))->load();
+}
+
+void SmartGatePanel::setBandAdj(int k, float db)
+{
+    if (auto* p = state_.getParameter("sgAdj" + juce::String(k)))
+        p->setValueNotifyingHost(p->convertTo0to1(juce::jlimit(-30.0f, 30.0f, db)));
+}
+
+void SmartGatePanel::mouseMove(const juce::MouseEvent& e)
+{
+    setMouseCursor(lineHit(e.position) >= 0 ? juce::MouseCursor::UpDownResizeCursor : juce::MouseCursor::NormalCursor);
+}
+
+void SmartGatePanel::mouseDown(const juce::MouseEvent& e)
+{
+    dragBand_ = lineHit(e.position);
+    if (dragBand_ < 0) return;
+    dragStartAdj_ = bandAdj(dragBand_);
+    dragStartY_ = e.position.y;
+    if (auto* p = state_.getParameter("sgAdj" + juce::String(dragBand_))) p->beginChangeGesture();
+}
+
+void SmartGatePanel::mouseDrag(const juce::MouseEvent& e)
+{
+    if (dragBand_ < 0) return;
+    const float delta = dbAt(e.position.y) - dbAt(dragStartY_);
+    setBandAdj(dragBand_, std::round((dragStartAdj_ + delta) * 2.0f) * 0.5f);
+    shownThr_[dragBand_] = gate_.meters.noiseDb[dragBand_].load()
+                         + std::max(3.0f, state_.getRawParameterValue("sgThreshold")->load() + bandAdj(dragBand_));
+    repaint(graph_);
+}
+
+void SmartGatePanel::mouseUp(const juce::MouseEvent&)
+{
+    if (dragBand_ >= 0)
+        if (auto* p = state_.getParameter("sgAdj" + juce::String(dragBand_))) p->endChangeGesture();
+    dragBand_ = -1;
+}
+
+void SmartGatePanel::mouseDoubleClick(const juce::MouseEvent& e)
+{
+    const int k = lineHit(e.position);
+    if (k < 0) return;
+    if (auto* p = state_.getParameter("sgAdj" + juce::String(k)))
+    {
+        p->beginChangeGesture();
+        p->setValueNotifyingHost(p->convertTo0to1(0.0f));
+        p->endChangeGesture();
+    }
+}
+
 void SmartGatePanel::paint(juce::Graphics& g)
 {
     auto box = [&](juce::Rectangle<int> r) {
@@ -186,22 +275,23 @@ void SmartGatePanel::paint(juce::Graphics& g)
     g.setColour(kText);
     g.setFont(juce::FontOptions(13.0f, juce::Font::bold));
     g.drawText("SMART GATE", topBar_.getX() + 66, topBar_.getY(), 110, topBar_.getHeight(), juce::Justification::centredLeft);
-    g.setColour(gate_.isLearning() ? kCyan : kMuted);
-    g.setFont(juce::FontOptions(12.0f));
-    const int sx = learnBtn_.getRight() + 16;
-    g.drawText(statusText(), sx, topBar_.getY(), topBar_.getRight() - sx - 10, topBar_.getHeight(), juce::Justification::centredLeft);
 
     // bands
     const bool on = state_.getRawParameterValue("sgOn")->load() > 0.5f;
     g.setColour(kMuted);
     g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
-    g.drawText("4 BANDS: LEVEL, NOISE FLOOR, THRESHOLD AND HOW MUCH IS TURNED DOWN", graph_.getX() + 14, graph_.getY() + 8, 600, 16,
+    g.drawText("4 BANDS: LEVEL, NOISE FLOOR, THRESHOLD AND HOW MUCH IS TURNED DOWN", graph_.getX() + 14, graph_.getY() + 8, 560, 16,
                juce::Justification::left);
-    auto plot = graph_.reduced(14, 0).withTrimmedTop(32).withTrimmedBottom(44).withTrimmedLeft(36);
-    auto yOf = [&](float db) {
-        const float n = (juce::jlimit(kBottomDb, kTopDb, db) - kTopDb) / (kBottomDb - kTopDb);
-        return static_cast<float>(plot.getY()) + n * static_cast<float>(plot.getHeight());
-    };
+    g.setFont(juce::FontOptions(10.5f));
+    {   // what the gate needs from the player, when it needs something; otherwise how to set a band by hand
+        const auto st = statusText();
+        const bool plain = st.startsWith("Noise floor") || st.startsWith("Using the noise");
+        g.setColour(gate_.isLearning() ? kCyan : kMuted);
+        g.drawText(plain ? juce::String("drag an orange line to set that band by hand, double-click to reset") : st,
+                   graph_.getRight() - 400, graph_.getY() + 8, 386, 16, juce::Justification::right);
+        g.setColour(kMuted);
+    }
+    const auto plot = plotArea().toNearestInt();
     g.setFont(juce::FontOptions(10.0f));
     for (float db : { 0.0f, -25.0f, -50.0f, -75.0f, -100.0f })
     {
@@ -211,11 +301,9 @@ void SmartGatePanel::paint(juce::Graphics& g)
         g.drawText(juce::String(juce::roundToInt(db)) + (db <= -100.0f ? " dB" : ""), plot.getX() - 44, juce::roundToInt(yOf(db)) - 7, 40, 14,
                    juce::Justification::right);
     }
-    const float colW = static_cast<float>(plot.getWidth()) / SmartGate::kBands;
     for (int k = 0; k < SmartGate::kBands; ++k)
     {
-        const auto col = juce::Rectangle<float>(plot.getX() + k * colW + 10.0f, static_cast<float>(plot.getY()), colW - 20.0f,
-                                                static_cast<float>(plot.getHeight()));
+        const auto col = column(k);
         g.setColour(kWell); g.fillRect(col);
 
         const float yN = yOf(shownNoise_[k]);
@@ -232,8 +320,18 @@ void SmartGatePanel::paint(juce::Graphics& g)
         g.setColour(kCyan.withAlpha(0.85f));
         g.fillRect(juce::Rectangle<float>(col.getCentreX() - bw * 0.5f, yOf(lv), bw, col.getBottom() - yOf(lv)));
 
-        g.setColour(kOrange);
-        g.fillRect(col.getX(), yOf(shownThr_[k]) - 1.0f, col.getWidth(), 2.0f);
+        const float adj = bandAdj(k);
+        const bool manual = std::abs(adj) >= 0.25f;
+        g.setColour(manual ? kOrange.brighter(0.35f) : kOrange);
+        g.fillRect(col.getX(), yOf(shownThr_[k]) - (manual ? 1.5f : 1.0f), col.getWidth(), manual ? 3.0f : 2.0f);
+        g.fillEllipse(col.getRight() - 9.0f, yOf(shownThr_[k]) - 4.0f, 8.0f, 8.0f);        // a handle: drag the line
+        if (manual || dragBand_ == k)
+        {
+            g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
+            g.drawText(juce::String("set by hand ") + (adj >= 0.0f ? "+" : "") + juce::String(adj, 1) + " dB",
+                       juce::Rectangle<float>(col.getX() + 4.0f, yOf(shownThr_[k]) - 16.0f, col.getWidth() - 16.0f, 13.0f).toNearestInt(),
+                       juce::Justification::centredRight);
+        }
 
         const float cut = on ? -shownGain_[k] : 0.0f;
         if (cut > 0.2f)

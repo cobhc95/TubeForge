@@ -6,7 +6,8 @@
 #include "dsp/AmpProfile.h"
 #include "dsp/TubeAmpEngine.h"
 #include "dsp/ToneMatcher.h"
-#include "gate/SmartGate.h"
+#include "gate/SmartGateParams.h"
+#include "reverb/RoomReverb.h"
 
 #include <array>
 #include <atomic>
@@ -87,6 +88,11 @@ public:
     // mode: what the song is (Auto detects it).  fastEngine: the built-in C++ matcher (seconds) instead of the
     // neural engine (minutes); the fast matcher is also used when the neural engine cannot be found.
     void startCapture(tubforge::TargetMode mode = tubforge::TargetMode::Auto, bool fastEngine = false);
+    // Runs today's engine again on a preset's kept source (its DI, the part of the song, the separated guitar) and
+    // saves the result beside it as "<name> retrained".  Progress and result show as the capture status.
+    void startRetrain(const juce::String& presetName);
+    static juce::File getSourcesDirectory();                       // Documents/<TubeForge>/Capture Sources (*.tubsource)
+    static juce::File findCaptureSource(const juce::File& preset);  // the preset's source file, or a file that does not exist
     bool isCapturing() const noexcept { return isCapturing_.load(); }
     float getCaptureProgress() const noexcept { return captureProgress_.load(); }
     juce::String getCaptureStatus() const;
@@ -106,9 +112,33 @@ public:
     // Presets: every matched song is a .tubforge file in Documents/TubeForge - Unified/Presets
     static juce::File getPresetsDirectory();
     static juce::File getStockPresetsDirectory();
+
+    // Captures: the amps the engine can pick from.  Stock = the Captures pack that ships with the engine;
+    // yours = .nam files in getUserAmpsDirectory() (Documents\TubeForge\Captures\My amps).
+    struct CaptureEntry
+    {
+        juce::String name, kind, from;     // from: "Stock - <author>" or "Yours"
+        juce::File file;
+        bool usable = true;
+        juce::String why;                  // when not usable
+        juce::String engine;               // presets: the engine version that trained it (empty: before versions were written)
+        bool hasSource = false;            // presets: its capture source is on this PC, so it can be retrained
+    };
+    static juce::File getUserAmpsDirectory();
+    static std::vector<CaptureEntry> listAmpCaptures();
+    static std::vector<CaptureEntry> listPresets();         // name + "Stock" or "Yours"
+    static bool checkNamFile(const juce::File& f, juce::String& why);
     static juce::StringArray listPresetNames();
+    static constexpr const char* kDefaultPresetName = "Killswitch Engage - Atonement (I Am Broken Too)";   // a new TubeForge
     bool loadPresetByName(const juce::String& name);
     juce::String getCurrentPresetName() const;
+
+    // Programs: the whole program in one file (every knob of every tab, the amp and its preset name, the learned
+    // gate noise), in Documents\TubeForge\Programs.  Separate from the amp presets: picking an amp changes the amp only.
+    static juce::File getProgramsDirectory();
+    static juce::StringArray listProgramNames();
+    bool saveProgram(const juce::String& name);
+    bool loadProgram(const juce::String& name);
 
     // Metering
     float getInputLevelDb() const noexcept { return inputLevelDb_.load(); }
@@ -116,13 +146,21 @@ public:
 
     // Smart Gate (Gate tab): on the DI, before the amp.  Off by default = the v1.2 signal path.
     tubforge::SmartGate& getSmartGate() noexcept { return smartGate_; }
+    float getPresetGateRange() const noexcept { return presetGateRange_.load(); }
+    tubforge::TubeAmpEngine& getAmpEngine() noexcept { return ampEngine_; }       // bench only
 
     // Tuner: copies the newest n samples of the DI (before the gate) into dst; returns n, or 0 if not enough yet
     int readTunerInput(float* dst, int n) const noexcept;
 
     juce::AudioProcessorValueTreeState apvts;
 
+    // Reverb (Reverb tab): the last stage, after the amp; off by default
+    tubforge::reverb::Display getReverbDisplay() const { return reverb_.display(); }
+    bool isReverbReady() const noexcept { return reverb_.isReady(); }
+
 private:
+    tubforge::reverb::RoomReverb reverb_ { apvts };
+    std::vector<float> rvRig_, rvGain_, rvSongL_, rvSongR_;      // preview path scratch (prepareToPlay)
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
     static bool readAudioFile(juce::AudioFormatManager& fm, const juce::File& file,
                               tubforge::StereoAudioBuffer& outBuf, juce::String& outError);
@@ -140,10 +178,22 @@ private:
     // Real-time DSP (mono guitar -> dual-mono stereo)
     tubforge::TubeAmpEngine ampEngine_;
     tubforge::SmartGate smartGate_;
+    std::unique_ptr<tubforge::gateparams::Refs> gateRefs_;      // set in the constructor
+    std::vector<float> sgPost_;                                 // the gate's opening, delayed by the amp's latency
+    uint32_t sgPostPos_ = 0;
     static constexpr uint32_t kTunerRing = 1u << 16;               // 1.4 s at 48 kHz
     std::array<float, kTunerRing> tunerRing_ {};
     std::atomic<uint32_t> tunerWrite_ { 0 };
     std::atomic<bool> profileDirty_ { false };
+    void markProfileChanged();                                   // after every change of activeProfile_
+    std::atomic<uint32_t> profileGen_ { 0 };                    // counts those changes
+    std::mutex stateJsonMutex_;                                  // the profile as JSON for the host's state, kept until it changes
+    juce::String stateJson_;
+    uint32_t stateJsonGen_ = 0;
+    void adoptActiveProfile();                                   // amp engine and gate range take over activeProfile_
+    std::array<std::atomic<float>*, 10> ampRefs_ {};            // the amp's knobs, in UserToneControls order (looked up once)
+    tubforge::UserToneControls lastControls_;                   // what the amp engine was last given
+    std::atomic<float> presetGateRange_ { 0.0f };               // Smart Gate range the loaded capture asks for (0 = standard)
 
     mutable std::mutex profileMutex_;
     tubforge::AmpCaptureProfile activeProfile_;

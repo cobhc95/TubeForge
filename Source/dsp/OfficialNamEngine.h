@@ -4,9 +4,11 @@
 #include <array>
 #include <cmath>
 #include <cstring>
-#include <emmintrin.h>   // SSE2: present on every x64 CPU, so one code path for every machine
+#include <intrin.h>      // __cpuid, _xgetbv
 #include <string>
 #include <vector>
+
+#include "NamKernel.h"
 
 namespace tubforge
 {
@@ -132,8 +134,19 @@ public:
     double modelSampleRate() const noexcept { return modelSr_; }
 
     // false = the plain one-channel-at-a-time code (kept for checking the fast path against it)
+    // AVX registers usable: the processor has them and the operating system saves them
+    static bool cpuHasAvx() noexcept
+    {
+        int r[4];
+        __cpuid(r, 1);
+        if ((r[2] & (1 << 27)) == 0 || (r[2] & (1 << 28)) == 0) return false;
+        return (_xgetbv(0) & 0x6) == 0x6;
+    }
+
     void setFastPath(bool on) noexcept { useFast_ = on && !fast_.empty(); }
-    bool usingFastPath() const noexcept { return useFast_; }
+    // false = SSE registers even on a processor with AVX (for checking the two against each other)
+    void setAvx(bool on) noexcept { useAvx_ = on && cpuHasAvx(); }
+    bool usingAvx() const noexcept { return useFast_ && useAvx_; }
 
     void reset() noexcept
     {
@@ -155,13 +168,34 @@ public:
         }
     }
 
+    // n samples at once: what processSample gives for each of them in turn, bit for bit (in and out may be the same)
+    inline void processBlock(const float* in, float* out, int n, float userGainScale = 1.0f) noexcept
+    {
+        if (!ready_ || !useFast_)
+        {
+            for (int i = 0; i < n; ++i) out[i] = processSample(in[i], userGainScale);
+            return;
+        }
+        float scaled[64];
+        for (int pos = 0; pos < n; pos += 64)
+        {
+            const int m = std::min(64, n - pos);
+            for (int i = 0; i < m; ++i) scaled[i] = in[pos + i] * inputGainLin_ * userGainScale;
+            runFast(scaled, out + pos, m);
+        }
+    }
+
     inline float processSample(float x, float userGainScale = 1.0f) noexcept
     {
         if (!ready_) return x;
 
         const float xIn = x * inputGainLin_ * userGainScale;
         if (useFast_)
-            return processFast(xIn);
+        {
+            float y = 0.0f;
+            runFast(&xIn, &y, 1);
+            return y;
+        }
         float layerIn[32] {};
         float headBuf[32] {};
         float h[32] {};
@@ -303,15 +337,14 @@ public:
 
 private:
     // ------------------------------------------------------------------------------------------------------------
-    // FAST PATH.  The same network, the same weights, the same order of additions - computed four channels at a time.
-    // The scalar code above works out one output channel after the other, each as a chain of 48 additions that have to
-    // wait for one another.  Here every input value is multiplied into ALL output channels at once (weights stored
-    // transposed for that), so the 16 chains run side by side.  Used for the usual case (tanh, not gated); anything
-    // else keeps the scalar code.
+    // FAST PATH.  The same network, the same weights, the same order of additions (NamKernel.h): all output channels
+    // of a layer at once, several samples side by side, on SSE or AVX registers.  Used for the usual case (tanh, not
+    // gated); anything else keeps the scalar code above.  This class owns the weights and the history rings in the
+    // layout the kernel wants; refs_ is the kernel's view of them.
     // ------------------------------------------------------------------------------------------------------------
     struct FastLayer
     {
-        int dilation = 1, ringLen = 3, writePos = 0;
+        int writePos = 0;
         std::vector<float> ring;    // ringLen x Cp
         std::vector<float> wT;      // for ic, for ki : Cp weights (one per output channel)
         std::vector<float> bias;    // Cp
@@ -322,44 +355,48 @@ private:
 
     struct FastArray
     {
-        int ic = 1, c = 16, cp = 16, nv = 4, k = 3, hs = 1, hsp = 4;
-        bool headBias = false;
         std::vector<float> rwT;     // for ic : Cp
         std::vector<FastLayer> layers;
-        std::vector<float> hwT;     // for c : HSp
-        std::vector<float> hb;      // HSp
+        std::vector<float> hwT;     // for c : HS
+        std::vector<float> hb;      // HS
+        std::vector<namkernel::LayerRef> layerRefs;
     };
 
     void buildFast()
     {
         fast_.clear();
+        refs_.clear();
         useFast_ = false;
         for (size_t a = 0; a < arrays_.size(); ++a)
         {
             const auto& A = arrays_[a];
             if (A.gated || A.activation != NamActivation::Tanh || A.cc != 1) return;
-            if (a > 0 && (arrays_[a - 1].hs < A.c || arrays_[a - 1].c < A.ic)) return;
+            if (A.c > namkernel::kMaxCh || A.hs > namkernel::kMaxCh || A.k > 8) return;
+            if (a > 0 && (arrays_[a - 1].hs < ((A.c + 7) & ~7) || arrays_[a - 1].c < A.ic)) return;
             if (a == 0 && A.ic != 1) return;
         }
         fast_.resize(arrays_.size());
+        refs_.resize(arrays_.size());
         for (size_t a = 0; a < arrays_.size(); ++a)
         {
             const auto& A = arrays_[a];
             auto& F = fast_[a];
-            F.ic = A.ic; F.c = A.c; F.k = A.k; F.hs = A.hs; F.headBias = A.headBias;
-            F.cp = (A.c + 3) & ~3; F.nv = F.cp / 4; F.hsp = (A.hs + 3) & ~3;
-            const size_t C = static_cast<size_t>(A.c), CP = static_cast<size_t>(F.cp), K = static_cast<size_t>(A.k);
+            // channels padded to a multiple of 8 with zero weights: whole SSE (4) and AVX (8) registers
+            const size_t C = static_cast<size_t>(A.c), CP = (C + 7) & ~static_cast<size_t>(7), K = static_cast<size_t>(A.k);
             F.rwT.assign(static_cast<size_t>(A.ic) * CP, 0.0f);
             for (size_t ic = 0; ic < static_cast<size_t>(A.ic); ++ic)
                 for (size_t oc = 0; oc < C; ++oc)
                     F.rwT[ic * CP + oc] = A.rechannelW[oc * static_cast<size_t>(A.ic) + ic];
             F.layers.resize(A.layers.size());
+            F.layerRefs.resize(A.layers.size());
             for (size_t l = 0; l < A.layers.size(); ++l)
             {
                 const auto& L = A.layers[l];
                 auto& G = F.layers[l];
-                G.dilation = L.dilation; G.ringLen = L.ringLen; G.writePos = 0;
-                G.ring.assign(static_cast<size_t>(L.ringLen) * CP, 0.0f);
+                // kGroup slots more than the convolution reaches back: a group of samples is written before it is read
+                const int ringLen = L.ringLen + namkernel::kGroup;
+                G.writePos = 0;
+                G.ring.assign(static_cast<size_t>(ringLen) * CP, 0.0f);
                 G.wT.assign(C * K * CP, 0.0f);
                 for (size_t ic = 0; ic < C; ++ic)
                     for (size_t ki = 0; ki < K; ++ki)
@@ -371,178 +408,47 @@ private:
                 for (size_t ic = 0; ic < C; ++ic)
                     for (size_t oc = 0; oc < C; ++oc)
                         G.w1T[ic * CP + oc] = L.c1x1W[oc * C + ic];
+
+                auto& R = F.layerRefs[l];
+                R.dilation = L.dilation; R.ringLen = ringLen; R.writePos = &G.writePos; R.ring = G.ring.data();
+                R.wT = G.wT.data(); R.bias = G.bias.data(); R.mix = G.mix.data(); R.w1T = G.w1T.data(); R.b1 = G.b1.data();
             }
-            const size_t HS = static_cast<size_t>(A.hs), HSP = static_cast<size_t>(F.hsp);
-            F.hwT.assign(C * HSP, 0.0f);
+            const size_t HS = static_cast<size_t>(A.hs);
+            F.hwT.assign(C * HS, 0.0f);
             for (size_t c = 0; c < C; ++c)
                 for (size_t oh = 0; oh < HS; ++oh)
-                    F.hwT[c * HSP + oh] = A.headRechannelW[oh * C + c];
-            F.hb.assign(HSP, 0.0f);
+                    F.hwT[c * HS + oh] = A.headRechannelW[oh * C + c];
+            F.hb.assign(HS, 0.0f);
             if (A.headBias)
                 for (size_t oh = 0; oh < HS; ++oh) F.hb[oh] = A.headRechannelB[oh];
+
+            auto& R = refs_[a];
+            R.ic = A.ic; R.c = A.c; R.cp = static_cast<int>(CP); R.k = A.k; R.hs = A.hs;
+            R.numLayers = static_cast<int>(F.layerRefs.size());
+            R.rwT = F.rwT.data(); R.layers = F.layerRefs.data(); R.hwT = F.hwT.data(); R.hb = F.hb.data();
         }
         useFast_ = true;
     }
 
-    // e^x for 0 <= x <= 20, four at a time (Cephes expf: argument reduction by ln 2, degree-5 polynomial)
-    static inline __m128 expPs(__m128 x) noexcept
+    // n samples (already scaled) through the fast path, kGroup at a time
+    inline void runFast(const float* x, float* y, int n) noexcept
     {
-        __m128 fx = _mm_mul_ps(x, _mm_set1_ps(1.44269504088896341f));
-        const __m128i n = _mm_cvtps_epi32(fx);                      // round to nearest
-        fx = _mm_cvtepi32_ps(n);
-        x = _mm_sub_ps(x, _mm_mul_ps(fx, _mm_set1_ps(0.693359375f)));
-        x = _mm_sub_ps(x, _mm_mul_ps(fx, _mm_set1_ps(-2.12194440e-4f)));
-        const __m128 z = _mm_mul_ps(x, x);
-        __m128 y = _mm_set1_ps(1.9875691500e-4f);
-        y = _mm_add_ps(_mm_mul_ps(y, x), _mm_set1_ps(1.3981999507e-3f));
-        y = _mm_add_ps(_mm_mul_ps(y, x), _mm_set1_ps(8.3334519073e-3f));
-        y = _mm_add_ps(_mm_mul_ps(y, x), _mm_set1_ps(4.1665795894e-2f));
-        y = _mm_add_ps(_mm_mul_ps(y, x), _mm_set1_ps(1.6666665459e-1f));
-        y = _mm_add_ps(_mm_mul_ps(y, x), _mm_set1_ps(5.0000001201e-1f));
-        y = _mm_add_ps(_mm_add_ps(_mm_mul_ps(y, z), x), _mm_set1_ps(1.0f));
-        const __m128i pow2n = _mm_slli_epi32(_mm_add_epi32(n, _mm_set1_epi32(127)), 23);
-        return _mm_mul_ps(y, _mm_castsi128_ps(pow2n));
-    }
-
-    // tanh, four at a time, to float rounding accuracy (Cephes tanhf: odd polynomial below 0.625, 1 - 2/(e^2x + 1) above)
-    static inline __m128 tanhPs(__m128 x) noexcept
-    {
-        const __m128 signMask = _mm_set1_ps(-0.0f);
-        const __m128 ax = _mm_andnot_ps(signMask, x);
-        const __m128 sign = _mm_and_ps(signMask, x);
-        const __m128 z = _mm_mul_ps(x, x);
-        __m128 p = _mm_set1_ps(-5.70498872745e-3f);
-        p = _mm_add_ps(_mm_mul_ps(p, z), _mm_set1_ps(2.06390887954e-2f));
-        p = _mm_add_ps(_mm_mul_ps(p, z), _mm_set1_ps(-5.37397155531e-2f));
-        p = _mm_add_ps(_mm_mul_ps(p, z), _mm_set1_ps(1.33314422036e-1f));
-        p = _mm_add_ps(_mm_mul_ps(p, z), _mm_set1_ps(-3.33332819422e-1f));
-        const __m128 small = _mm_add_ps(x, _mm_mul_ps(_mm_mul_ps(x, z), p));
-        const __m128 a2 = _mm_mul_ps(_mm_min_ps(ax, _mm_set1_ps(10.0f)), _mm_set1_ps(2.0f));
-        const __m128 e = expPs(a2);
-        __m128 big = _mm_sub_ps(_mm_set1_ps(1.0f), _mm_div_ps(_mm_set1_ps(2.0f), _mm_add_ps(e, _mm_set1_ps(1.0f))));
-        big = _mm_or_ps(big, sign);
-        const __m128 m = _mm_cmplt_ps(ax, _mm_set1_ps(0.625f));
-        return _mm_or_ps(_mm_and_ps(m, small), _mm_andnot_ps(m, big));
-    }
-
-    template <int NV>
-    inline void runArray(FastArray& F, const float* layerIn, const float* headIn, float xIn, float* hOut, float* headOut) noexcept
-    {
-        const int C = F.c, K = F.k, CP = NV * 4;
-        __m128 h[NV], head[NV];
-        for (int v = 0; v < NV; ++v) h[v] = _mm_setzero_ps();
+        const auto* refs = refs_.data();
+        const int numArrays = static_cast<int>(refs_.size());
+        for (int i = 0; i < n; i += namkernel::kGroup)
         {
-            const float* w = F.rwT.data();
-            for (int ic = 0; ic < F.ic; ++ic)
-            {
-                const __m128 sc = _mm_set1_ps(layerIn[ic]);
-                for (int v = 0; v < NV; ++v) h[v] = _mm_add_ps(h[v], _mm_mul_ps(_mm_loadu_ps(w + 4 * v), sc));
-                w += CP;
-            }
+            const int count = std::min(namkernel::kGroup, n - i);
+            if (useAvx_)
+                namkernel::runGroupAvx(refs, numArrays, x + i, y + i, count, headScale_);
+            else
+                namkernel::runGroup<namkernel::VecSse>(refs, numArrays, x + i, y + i, count, headScale_);
         }
-        for (int v = 0; v < NV; ++v) head[v] = headIn != nullptr ? _mm_loadu_ps(headIn + 4 * v) : _mm_setzero_ps();
-        const __m128 vx = _mm_set1_ps(xIn);
-
-        for (auto& ly : F.layers)
-        {
-            const int pos0 = ly.writePos;
-            float* ring = ly.ring.data();
-            float* slot0 = ring + static_cast<size_t>(pos0) * static_cast<size_t>(CP);
-            for (int v = 0; v < NV; ++v) _mm_storeu_ps(slot0 + 4 * v, h[v]);
-            const float* taps[7];
-            for (int ki = 0; ki < K; ++ki)
-            {
-                int q = pos0 - (K - 1 - ki) * ly.dilation;
-                if (q < 0) q += ly.ringLen;
-                taps[ki] = ring + static_cast<size_t>(q) * static_cast<size_t>(CP);
-            }
-            ly.writePos = (pos0 + 1 < ly.ringLen) ? (pos0 + 1) : 0;
-
-            __m128 z[NV];
-            {
-                const float* b = ly.bias.data();
-                const float* m = ly.mix.data();
-                for (int v = 0; v < NV; ++v) z[v] = _mm_add_ps(_mm_loadu_ps(b + 4 * v), _mm_mul_ps(_mm_loadu_ps(m + 4 * v), vx));
-            }
-            const float* w = ly.wT.data();
-            for (int ic = 0; ic < C; ++ic)
-            {
-                for (int ki = 0; ki < K; ++ki)
-                {
-                    const __m128 sc = _mm_set1_ps(taps[ki][ic]);
-                    for (int v = 0; v < NV; ++v) z[v] = _mm_add_ps(z[v], _mm_mul_ps(_mm_loadu_ps(w + 4 * v), sc));
-                    w += CP;
-                }
-            }
-
-            alignas(16) float act[NV * 4];
-            for (int v = 0; v < NV; ++v)
-            {
-                const __m128 t = tanhPs(z[v]);
-                head[v] = _mm_add_ps(head[v], t);
-                _mm_store_ps(act + 4 * v, t);
-            }
-
-            __m128 r[NV];
-            {
-                const float* b1 = ly.b1.data();
-                for (int v = 0; v < NV; ++v) r[v] = _mm_loadu_ps(b1 + 4 * v);
-            }
-            const float* w1 = ly.w1T.data();
-            for (int ic = 0; ic < C; ++ic)
-            {
-                const __m128 sc = _mm_set1_ps(act[ic]);
-                for (int v = 0; v < NV; ++v) r[v] = _mm_add_ps(r[v], _mm_mul_ps(_mm_loadu_ps(w1 + 4 * v), sc));
-                w1 += CP;
-            }
-            for (int v = 0; v < NV; ++v) h[v] = _mm_add_ps(h[v], r[v]);
-        }
-
-        alignas(16) float hd[NV * 4];
-        for (int v = 0; v < NV; ++v) { _mm_store_ps(hd + 4 * v, head[v]); _mm_storeu_ps(hOut + 4 * v, h[v]); }
-        const int nvh = F.hsp / 4;
-        __m128 o[8];
-        for (int v = 0; v < nvh; ++v) o[v] = _mm_loadu_ps(F.hb.data() + 4 * v);
-        const float* hw = F.hwT.data();
-        for (int c = 0; c < C; ++c)
-        {
-            const __m128 sc = _mm_set1_ps(hd[c]);
-            for (int v = 0; v < nvh; ++v) o[v] = _mm_add_ps(o[v], _mm_mul_ps(_mm_loadu_ps(hw + 4 * v), sc));
-            hw += F.hsp;
-        }
-        for (int v = 0; v < nvh; ++v) _mm_storeu_ps(headOut + 4 * v, o[v]);
-    }
-
-    inline float processFast(float xIn) noexcept
-    {
-        alignas(16) float bufA[32] {}, bufB[32] {}, headA[32] {}, headB[32] {};
-        float* layerIn = bufA; float* hOut = bufB;
-        float* headIn = headA; float* headOut = headB;
-        layerIn[0] = xIn;
-        bool hasHead = false;
-        for (auto& F : fast_)
-        {
-            const float* hi = hasHead ? headIn : nullptr;
-            switch (F.nv)
-            {
-                case 1: runArray<1>(F, layerIn, hi, xIn, hOut, headOut); break;
-                case 2: runArray<2>(F, layerIn, hi, xIn, hOut, headOut); break;
-                case 3: runArray<3>(F, layerIn, hi, xIn, hOut, headOut); break;
-                case 4: runArray<4>(F, layerIn, hi, xIn, hOut, headOut); break;
-                case 5: runArray<5>(F, layerIn, hi, xIn, hOut, headOut); break;
-                case 6: runArray<6>(F, layerIn, hi, xIn, hOut, headOut); break;
-                case 7: runArray<7>(F, layerIn, hi, xIn, hOut, headOut); break;
-                default: runArray<8>(F, layerIn, hi, xIn, hOut, headOut); break;
-            }
-            std::swap(layerIn, hOut);
-            std::swap(headIn, headOut);
-            hasHead = true;
-        }
-        return headIn[0] * headScale_;
     }
 
     std::vector<FastArray> fast_;
+    std::vector<namkernel::ArrayRef> refs_;
     bool useFast_ = false;
+    bool useAvx_ = cpuHasAvx();
 
     struct LayerState
     {

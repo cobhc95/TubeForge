@@ -10,6 +10,11 @@ int runUiTest(int argc, char** argv);
 int runGateTest(int argc, char** argv);
 int runSnapGate(int argc, char** argv);
 int runTunerTest(int argc, char** argv);
+int runSnapCaptures(int argc, char** argv);
+int runDefaultsTest(int argc, char** argv);
+int runHostSnap(int argc, char** argv);
+int runGateDi(int argc, char** argv);
+int runReverbTest(int argc, char** argv);
 
 // The host's reset recalls the state the plugin had when it was added; that must unload the DI and the song.
 // Recalling a state that holds a capture must leave them alone.  The remove button must unload the DI.
@@ -126,14 +131,24 @@ static int runStateTest(char** argv)
 
 int main(int argc, char** argv)
 {
-    if (argc < 4)
+    if (argc < 3 || (argc < 4 && juce::String(argv[1]) != "--reverb-test"))
     {
         std::cout << "usage: TubForgeBench preset.tubforge di.wav out.wav [block] [gateDb] [cab] [passes]\n";
         return 2;
     }
     juce::ScopedJuceInitialiser_GUI juceInit;
+    if (juce::String(argv[1]) == "--reverb-test")
+        return runReverbTest(argc, argv);
     if (juce::String(argv[1]) == "--ui-test")
         return runUiTest(argc, argv);
+    if (juce::String(argv[1]) == "--gate-di")
+        return runGateDi(argc, argv);
+    if (juce::String(argv[1]) == "--host-snap")
+        return runHostSnap(argc, argv);
+    if (juce::String(argv[1]) == "--defaults-test")
+        return runDefaultsTest(argc, argv);
+    if (juce::String(argv[1]) == "--snap-captures")
+        return runSnapCaptures(argc, argv);
     if (juce::String(argv[1]) == "--tuner-test")
         return runTunerTest(argc, argv);
     if (juce::String(argv[1]) == "--snap-gate")
@@ -169,9 +184,24 @@ int main(int argc, char** argv)
     };
     setParam("gateDb", gateDb);
     setParam("cabEnabled", cab ? 1.0f : 0.0f);
-    if (auto* p = proc.apvts.getParameter("gateEnabled"))
-        p->setValueNotifyingHost(gateDb > -89.0f ? 1.0f : 0.0f);
+    // TF_SMARTGATE=0/1 switches the Smart Gate (default: the plugin's own default); TF_SG_THRESHOLD, TF_SG_DEPTH set it
+    if (const auto sg = juce::SystemStats::getEnvironmentVariable("TF_SMARTGATE", {}); sg.isNotEmpty())
+        setParam("sgOn", sg.getIntValue() != 0 ? 1.0f : 0.0f);
+    if (const auto v = juce::SystemStats::getEnvironmentVariable("TF_SG_THRESHOLD", {}); v.isNotEmpty())
+        setParam("sgThreshold", v.getFloatValue());
+    if (const auto v = juce::SystemStats::getEnvironmentVariable("TF_SG_DEPTH", {}); v.isNotEmpty())
+        setParam("sgDepth", v.getFloatValue());
+    if (const auto v = juce::SystemStats::getEnvironmentVariable("TF_SG_RELEASE", {}); v.isNotEmpty())
+        setParam("sgRelease", v.getFloatValue());
+    if (const auto v = juce::SystemStats::getEnvironmentVariable("TF_SG_RANGE", {}); v.isNotEmpty())
+        proc.getSmartGate().setPlayRangeOverride(v.getFloatValue());
+    std::cout << "smart gate " << (proc.apvts.getRawParameterValue("sgOn")->load() > 0.5f ? "on" : "off") << ", ";
     proc.prepareToPlay(sr, block);
+    std::cout << "capture's gate range " << proc.getPresetGateRange() << " dB, ";
+    // TF_AVX=0: amp model and cabinet on SSE registers even where AVX is there (null test of one against the other)
+    if (juce::SystemStats::getEnvironmentVariable("TF_AVX", {}) == "0")
+        proc.getAmpEngine().setAvx(false);
+    std::cout << "amp model and cab on " << (proc.getAmpEngine().usesAvx() ? "AVX" : "SSE") << ", ";
 
     juce::AudioBuffer<float> out(1, n);
     juce::AudioBuffer<float> buf(2, block);

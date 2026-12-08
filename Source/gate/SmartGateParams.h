@@ -11,31 +11,56 @@ inline void add(std::vector<std::unique_ptr<juce::RangedAudioParameter>>& params
 {
     params.push_back(std::make_unique<juce::AudioParameterBool>(juce::ParameterID("sgOn", 1), "Smart Gate", onByDefault));
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
-        juce::ParameterID("sgThreshold", 1), "Gate Threshold", juce::NormalisableRange<float>(0.0f, 24.0f, 0.5f), 6.0f,
+        juce::ParameterID("sgThreshold", 1), "Gate Threshold", juce::NormalisableRange<float>(0.0f, 60.0f, 0.5f, 0.6f), 10.0f,
         juce::AudioParameterFloatAttributes().withLabel("dB")));
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
-        juce::ParameterID("sgDepth", 1), "Gate Depth", juce::NormalisableRange<float>(3.0f, 60.0f, 0.5f), 30.0f,
+        juce::ParameterID("sgDepth", 1), "Gate Depth", juce::NormalisableRange<float>(3.0f, 90.0f, 0.5f), 30.0f,
         juce::AudioParameterFloatAttributes().withLabel("dB")));
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
-        juce::ParameterID("sgRelease", 1), "Gate Release", juce::NormalisableRange<float>(10.0f, 500.0f, 1.0f, 0.5f), 90.0f,
+        juce::ParameterID("sgRelease", 1), "Gate Release", juce::NormalisableRange<float>(10.0f, 500.0f, 1.0f, 0.5f), 60.0f,     // 60 ms: pinch harmonics fade, not chopped
         juce::AudioParameterFloatAttributes().withLabel("ms")));
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
-        juce::ParameterID("sgEven", 1), "Gate Evenness", juce::NormalisableRange<float>(0.0f, 100.0f, 1.0f), 50.0f,
+        juce::ParameterID("sgEven", 1), "Gate Evenness", juce::NormalisableRange<float>(0.0f, 100.0f, 1.0f), 25.0f,
         juce::AudioParameterFloatAttributes().withLabel("%")));
     params.push_back(std::make_unique<juce::AudioParameterBool>(juce::ParameterID("sgToneMatch", 1), "Gate Tone Match", true));
-    params.push_back(std::make_unique<juce::AudioParameterBool>(juce::ParameterID("sgAuto", 1), "Gate Auto Noise", true));
+    params.push_back(std::make_unique<juce::AudioParameterBool>(juce::ParameterID("sgAuto", 1), "Gate Auto Noise", false));     // off: the learned noise (followed by itself until one is learned)
+    // each band's threshold set by hand (dragging its line): up or down from the automatic threshold
+    const char* names[SmartGate::kBands] = { "Gate Lows Threshold Adjust", "Gate Low Mids Threshold Adjust",
+                                             "Gate High Mids Threshold Adjust", "Gate Highs Threshold Adjust" };
+    for (int k = 0; k < SmartGate::kBands; ++k)
+        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+            juce::ParameterID("sgAdj" + juce::String(k), 1), names[k], juce::NormalisableRange<float>(-30.0f, 30.0f, 0.5f), 0.0f,
+            juce::AudioParameterFloatAttributes().withLabel("dB")));
 }
 
-inline SmartGate::Params read(juce::AudioProcessorValueTreeState& s)
+// The parameters' values, looked up once (on the message thread) so the audio thread only reads atomics
+struct Refs
+{
+    explicit Refs(juce::AudioProcessorValueTreeState& s)
+        : on(s.getRawParameterValue("sgOn")), threshold(s.getRawParameterValue("sgThreshold")),
+          depth(s.getRawParameterValue("sgDepth")), release(s.getRawParameterValue("sgRelease")),
+          even(s.getRawParameterValue("sgEven")), tone(s.getRawParameterValue("sgToneMatch")),
+          autoNoise(s.getRawParameterValue("sgAuto"))
+    {
+        for (int k = 0; k < SmartGate::kBands; ++k)
+            adj[k] = s.getRawParameterValue("sgAdj" + juce::String(k));
+    }
+    std::atomic<float> *on, *threshold, *depth, *release, *even, *tone, *autoNoise;
+    std::atomic<float>* adj[SmartGate::kBands] {};
+};
+
+inline SmartGate::Params read(const Refs& r) noexcept
 {
     SmartGate::Params p;
-    p.on = s.getRawParameterValue("sgOn")->load() > 0.5f;
-    p.thresholdDb = s.getRawParameterValue("sgThreshold")->load();
-    p.depthDb = s.getRawParameterValue("sgDepth")->load();
-    p.releaseMs = s.getRawParameterValue("sgRelease")->load();
-    p.evenness = s.getRawParameterValue("sgEven")->load() * 0.01f;
-    p.toneMatch = s.getRawParameterValue("sgToneMatch")->load() > 0.5f;
-    p.autoNoise = s.getRawParameterValue("sgAuto")->load() > 0.5f;
+    p.on = r.on->load() > 0.5f;
+    p.thresholdDb = r.threshold->load();
+    p.depthDb = r.depth->load();
+    p.releaseMs = r.release->load();
+    p.evenness = r.even->load() * 0.01f;
+    p.toneMatch = r.tone->load() > 0.5f;
+    p.autoNoise = r.autoNoise->load() > 0.5f;
+    for (int k = 0; k < SmartGate::kBands; ++k)
+        p.bandAdjDb[k] = r.adj[k]->load();
     return p;
 }
 

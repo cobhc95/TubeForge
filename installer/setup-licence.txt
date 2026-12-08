@@ -1,0 +1,23 @@
+TubeForge
+
+TubeForge is free software, released under the GNU Affero General Public License v3.0 (AGPL-3.0).
+Source code: https://github.com/cobhc95/TubeForge
+
+What this setup installs, and under which licence:
+
+- The TubeForge and TubeForge Gate plugins and the capture engine: AGPL-3.0. They are built with JUCE (AGPL-3.0)
+  and play amps with Neural Amp Modeler (MIT).
+
+- The 41 stock amp captures and the stock presets (TubeForge Engine\Captures): Neural Amp Modeler captures made by
+  members of the NAM community, collected in https://github.com/pelennor2170/NAM_models, under the GNU GPL v3.
+  The full licence text is in Captures\COPYING.txt and who made each capture is in Captures\CREDITS.txt.
+
+- The engine runtime (TubeForge-Runtime zip): Python 3.12 (PSF licence), the Python packages the engine uses (each
+  under its own licence, kept in its *.dist-info folder; among them PyTorch, BSD-3-Clause, and audio-separator, MIT)
+  and the BS-RoFormer-SW guitar separation model (MIT).
+
+No cabinet IRs are shipped: the cabinet of every capture is computed from the recording itself.
+
+Only capture songs you have the right to use.
+
+THE SOFTWARE IS PROVIDED WITHOUT WARRANTY OF ANY KIND, TO THE EXTENT PERMITTED BY APPLICABLE LAW.

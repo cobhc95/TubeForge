@@ -1,0 +1,52 @@
+TubeForge Captures - stock amp captures
+
+The 41 files in Amps are Neural Amp Modeler (NAM) captures made by members of the NAM community and
+collected in https://github.com/pelennor2170/NAM_models (commit 944ca6718581c60cc5365586d2f378d740e181f3),
+which is licensed under the GNU GPL v3 (see COPYING.txt). They are included unchanged.
+Thank you to everyone who made and shared them.
+
+Amp (as TubeForge names it)              Captured by  File
+Fender TwinVerb Norm Bright              Tim R        Tim R Fender TwinVerb Norm Bright.nam
+Marshall JCM2000 Clean                   Tim R        Tim R JCM2000 Clean.nam
+Bugera 333 Clean                         Phillipe P   Phillipe P Bug333-Clean-ESR0,002.nam
+Friedman Dirty Shirley Clean             Sascha S     Sascha S DirtyShirleyMini_Clean_B1_M6_T7_MV10_G4.nam
+Vox AC15 Top Boost                       Phillipe P   Phillipe P VOXAC15-TopBoost.nam
+Friedman Dirty Shirley Klon              Sascha S     Sascha S DirtyShirleyMini_lowGain_MV10_G3.5_klonboost.nam
+Magnatone Super 59 Pushed                Tim R        Tim R Magnatone Super 59 Mkii Pushed.nam
+Sovtek MIG50                             Mikhail K    Mikhail K Sovtek MIG50.nam
+Laney GH100S Breakup                     Phillipe P   Phillipe P LaneyGH100S-Lo-AfterBreakUp-ESR0,001.nam
+Marshall JCM900 ChA G8                   Tim R        Tim R JCM90050WDualVerbChAG8.nam
+Marshall JCM900 ChB G16                  Tim R        Tim R JCM90050WDualVerbChBG16.nam
+Marshall JCM2000 Crunch                  Tim R        Tim R JCM2000 Crunch.nam
+Marshall JCM2000 Crunch 805              Tim R        Tim R JCM2000 Crunch 805'd.nam
+Marshall JVM Crunch SD1                  Phillipe P   Phillipe P JVM-CR-OR-SD1-ESR0,018.nam
+Friedman Dirty Shirley Crunch G8         Sascha S     Sascha S DirtyShirleyMini_crunch_G8.nam
+Splawn Pro Mod Gear 2                    Tim R        Tim R Splawn Pro Mod 2nd Gear - G12.nam
+Jet City SLO G6                          Tim R        Tim R Jet City G6.nam
+Ceriatone King Kong 80s                  George B     George B Ceriatone King Kong Channel 2 80s mode both br sw R.nam
+Peavey 5150 BlockLetter Boosted          Helga B      Helga B 5150 BlockLetter - Boosted.nam
+Peavey 5150 BlockLetter Raw              Helga B      Helga B 5150 BlockLetter - NoBoost.nam
+Peavey 5150 II Lead TS9                  Tim R        Tim R 5152 Lead + TS9.nam
+Peavey 6505+ Red MXR Drive V2            Helga B      Helga B 6505+ Red ch - MXR Drive V2.nam
+Peavey 6505+ Red Raw                     Helga B      Helga B 6505+ Red ch - NoBoost.nam
+Peavey 6534+ OD808                       Helga B      Helga B 6534+ OD808.nam
+Peavey JSX Ultra OD808                   Helga B      Helga B JSX Ultra - OD808.nam
+Peavey XXX KT77 OD808                    Helga B      Helga B XXX-KT77-OD808.nam
+EVH 5150 III Blue M77 Boost              Helga B      Helga B III Blue - M77 Boost.nam
+EVH 5150 III Red 805 Boost               Helga B      Helga B III Red - 805 Boost.nam
+Mesa Mark IV Lead                        Roman A      Roman A LT_MESA_MARKIV_1.nam
+Mesa 2x12 High Gain                      Tudor N      Tudor N [Mesa 2x12] Input@HI_Dep@6_Gir@6.5_Pres@8.5_Bas@6.5_Mid@5_Tre@10_Mas@5_Gain@10_CHAR@mid_ERA@lft_EDG@mid_FEL@up ESR_0.0146_normalized-6dB.nam
+ENGL Savage                              Tom C        Tom C Axe FX 2 Engl Savage.nam
+ENGL E530 + DS1                          Tom C        Tom C Engl e530 preamp & 840 power amp with Boss DS1 Overdrive.nam
+Orange Rockerverb                        Tom C        Tom C Axe FX 2 Orange Rockerverb.nam
+Marshall JVM OD2 Red                     Phillipe P   Phillipe P JVM-OD2-RD-NoDrive-ESR0,003.nam
+Jet City SLO G9 Boosted                  Tim R        Tim R Jet City G9 Boosted.nam
+Splawn Pro Mod Gear 3 TS9                Tim R        Tim R Splawn Pro Mod G12 Gear 3 OD2 TS9.nam
+Driftwood Purple Nightmare TS            Luis R       Luis R driftwood purple nightmare TS engaged.nam
+KSR Ceres Purple                         Jason Z      Jason Z KSR CERES - purple channel - all noon EQ.nam
+Bugera 6262 Lead M77                     Phillipe P   Phillipe P Bugera6262-Lead-M77-ESR0,020.nam
+Yerasov Meshuggah Boosted                Roman A      Roman A YERASOV_MESHUGGAH_BOOSTED.nam
+Boss HM-2 Swedish Chainsaw               Peter N      Peter N HM-2_SWEDE_Std_ESR-0.0034.nam
+
+The stock presets in Presets each contain one of these captures (Peavey 6505+ Red MXR Drive V2 by Helga B;
+KSR Ceres Purple by Jason Z; both trained further by the TubeForge engine), so they are under the GPL v3 too.

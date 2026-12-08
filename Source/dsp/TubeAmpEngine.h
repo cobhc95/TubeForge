@@ -2,6 +2,7 @@
 
 #include "AmpProfile.h"
 #include "CabRate.h"
+#include "SlidingMax.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -143,6 +144,13 @@ struct UserToneControls
     float gateDb = -70.0f;      // -90 .. -20 dB (-90 = off)
     float outputDb = 0.0f;      // -24 .. +12 dB
     bool cabEnabled = true;
+
+    bool operator== (const UserToneControls& o) const noexcept
+    {
+        return inputDb == o.inputDb && gainScale == o.gainScale && tightHzOffset == o.tightHzOffset && bassDb == o.bassDb
+            && midDb == o.midDb && trebleDb == o.trebleDb && presenceDb == o.presenceDb && gateDb == o.gateDb
+            && outputDb == o.outputDb && cabEnabled == o.cabEnabled;
+    }
 };
 
 // Streaming rational resampler that reproduces scipy.signal.resample_poly(x, up, down) sample for sample (same Kaiser
@@ -237,10 +245,7 @@ class DiKeyedGate
 public:
     void prepare(double sr)
     {
-        win_ = std::max(1, static_cast<int>(std::lround(0.016 * sr)));
-        cap_ = win_ + 1;
-        val_.assign(static_cast<size_t>(cap_), 0.0f);
-        idx_.assign(static_cast<size_t>(cap_), 0);
+        peak_.prepare(static_cast<int>(std::lround(0.016 * sr)));
         aOpen_ = std::exp(-1.0f / static_cast<float>(0.0001 * sr));
         aClose_ = std::exp(-1.0f / static_cast<float>(0.030 * sr));
         reset();
@@ -248,8 +253,8 @@ public:
 
     void reset() noexcept
     {
-        head_ = tail_ = 0; n_ = 0; gain_ = 1.0f;
-        std::fill(val_.begin(), val_.end(), 0.0f);
+        peak_.reset();
+        gain_ = 1.0f;
     }
 
     void setThreshold(float lin) noexcept { thresh_ = std::max(1e-7f, lin); }
@@ -258,18 +263,8 @@ public:
 
     inline void push(float ax) noexcept
     {
-        if (cap_ < 2) return;
-        while (head_ != tail_)
-        {
-            const int last = (tail_ + cap_ - 1) % cap_;
-            if (val_[static_cast<size_t>(last)] <= ax) tail_ = last; else break;
-        }
-        val_[static_cast<size_t>(tail_)] = ax;
-        idx_[static_cast<size_t>(tail_)] = n_;
-        tail_ = (tail_ + 1) % cap_;
-        if (idx_[static_cast<size_t>(head_)] <= n_ - win_) head_ = (head_ + 1) % cap_;
-        ++n_;
-        const float pk = val_[static_cast<size_t>(head_)];
+        if (!peak_.ready()) return;
+        const float pk = peak_.push(ax);
         const float r = pk / thresh_;
         const float target = (r >= 1.0f) ? 1.0f : r * r;
         const float a = (target > gain_) ? aOpen_ : aClose_;
@@ -277,10 +272,7 @@ public:
     }
 
 private:
-    std::vector<float> val_;
-    std::vector<long long> idx_;
-    int win_ = 1, cap_ = 0, head_ = 0, tail_ = 0;
-    long long n_ = 0;
+    SlidingMax<float> peak_;                 // largest |DI| of the last 16 ms
     float thresh_ = 0.001f, gain_ = 1.0f, aOpen_ = 0.9f, aClose_ = 0.999f;
 };
 
@@ -292,8 +284,6 @@ public:
         sr_ = (sampleRate > 8000.0) ? sampleRate : 44100.0;
         osSr_ = sr_ * 2.0;
         gate_.prepare(sr_);
-        gateAttack_ = std::exp(-1.0f / static_cast<float>(0.0015 * sr_));
-        gateRelease_ = std::exp(-1.0f / static_cast<float>(0.055 * sr_));
         sagAttack_ = std::exp(-1.0f / static_cast<float>(0.004 * osSr_));
         sagRelease_ = std::exp(-1.0f / static_cast<float>(0.085 * osSr_));
 
@@ -341,8 +331,6 @@ public:
         firBuf_.fill(0.0f);
         firIdx_ = 0;
         prevSample_ = 0.0f;
-        gateEnv_ = 0.0f;
-        gateGain_ = 1.0f;
         gate_.reset();
         sagEnv_ = 0.0f;
         waveNet_.reset();
@@ -357,7 +345,7 @@ public:
         diffPreBuf_.fill(0.0f);
         diffPreIdx_ = 0;
         diffPrevX_ = 0.0f;
-        diffHp1_ = diffHp2_ = diffLp1_ = diffLp2_ = diffSag_ = diffAaPrev_ = 0.0f;
+        diffHp1_ = diffHp2_ = diffLp1_ = diffLp2_ = diffSag_ = 0.0f;
     }
 
     void setProfile(const AmpCaptureProfile& profile) noexcept
@@ -396,6 +384,11 @@ public:
         updateFilters();
     }
 
+    // bench: SSE registers for the amp model and the cabinet even on a processor with AVX (the two must give the
+    // same samples)
+    void setAvx(bool on) noexcept { officialNam_.setAvx(on); cabAvx_ = on && OfficialNamEngine::cpuHasAvx(); }
+    bool usesAvx() const noexcept { return cabAvx_; }
+
     // Samples by which the output lags the input (non-zero only when the amp model has to be run at another rate)
     int latencySamples() const noexcept { return namResample_ ? namLatency_ : 0; }
 
@@ -419,64 +412,86 @@ public:
         updateFilters();
     }
 
-    inline float processPreampAndPoweramp(float x) noexcept
+    // ---- the rig in three parts, used by processSample (one sample) and processBlock (a block, same arithmetic) ----
+
+    // 1. Input knob and the DI-keyed GATE's detector.
+    // GATE: the level of the clean DI is LISTENED TO here, the gain is APPLIED AFTER the amp (postStage).
+    // A matched high-gain rig turns 60 dB of input range into less than 10 dB of output range, so anything that
+    // turns the DI down before the amp (this gate as it used to be, or a noise reducer in front of the plugin)
+    // barely lowers the hiss.  Above the threshold the gain is exactly 1.
+    inline float inputStage(float x) noexcept
     {
         x *= inputLin_;
-
-        // GATE: the level of the clean DI is LISTENED TO here, the gain is APPLIED AFTER the amp (see processSample).
-        // A matched high-gain rig turns 60 dB of input range into less than 10 dB of output range, so anything that
-        // turns the DI down before the amp (this gate as it used to be, or a noise reducer in front of the plugin)
-        // barely lowers the hiss.  Same detector and same curve as before; above the threshold the gain is exactly 1.
         if (controls_.gateDb > -88.0f)
             gate_.push(std::abs(x));
         else
             gate_.open();
+        return x;
+    }
+
+    // 2a. What goes into an Official NAM capture: Stage 1 Pre-Articulation, tight high-pass, mid push
+    inline float namInput(float x) noexcept
+    {
+        // Stage 1: Dry-DI Pre-Amp Dynamic Articulation & Low-End Intermodulation Cleaner
+        // Sharpens 900-4500 Hz pick-attack transients AND trims muddy <240 Hz sustain bloom BEFORE clipping!
+        if (namPreAttackBoost_ > 0.01f || namPreSustainTight_ > 0.01f)
+        {
+            const float ax = std::abs(x);
+            preFastEnv_ = preFastA_ * preFastEnv_ + (1.0f - preFastA_) * ax;
+            preSlowEnv_ = preSlowA_ * preSlowEnv_ + (1.0f - preSlowA_) * ax;
+            const float onset = std::clamp((preFastEnv_ - preSlowEnv_) / (preSlowEnv_ + 1e-5f), 0.0f, 3.0f);
+            const float sustainFrac = 1.0f / (1.0f + 2.5f * onset); // 1 during sustain, ~0.15 on pick attack
+
+            const float pickBand = preAttLp_.process(preAttHp_.process(x));
+            const float subBand = preSubLp_.process(x);
+            x = x + (namPreAttackBoost_ * onset * pickBand) - (namPreSustainTight_ * 0.65f * sustainFrac * subBand);
+        }
+
+        if (namPreHpfActive_)
+            x = namPreHpf_.process(x);
+        if (namPreMidActive_)
+            x = namPreMid_.process(x);
+        return x;
+    }
+
+    // 2b. The amp model's output at the host's rate for one host sample whose model-rate outputs (nUp of them, the
+    // amp already applied) are handed over.  host rate -> model rate -> model -> host rate uses the same filter as
+    // the capture engine; the output is the engine's, namLatency_ samples later.
+    inline float namResampledOut(const float* z, int nUp) noexcept
+    {
+        for (int i = 0; i < nUp; ++i)
+        {
+            double dn[8];
+            const int nDn = namDown_.push(static_cast<double>(z[i]), dn, 8);
+            for (int q = 0; q < nDn; ++q)
+                namOutRing_[static_cast<size_t>(namOutCount_++ & (kRing - 1))] = static_cast<float>(dn[q]);
+        }
+        const long long want = namInCount_++ - static_cast<long long>(namLatency_);
+        return (want >= 0 && want < namOutCount_) ? namOutRing_[static_cast<size_t>(want & (kRing - 1))] : 0.0f;
+    }
+
+    // No DC blocker while the matched cabinet is on: the engine has none, the cabinet filter already removes DC, and
+    // a 25 Hz high-pass here shifts the phase of the whole low end against the engine's render.
+    inline float namOutput(float y) noexcept { return controls_.cabEnabled ? y : dcBlockOut_.process(y); }
+
+    inline float processPreampAndPoweramp(float x) noexcept
+    {
+        x = inputStage(x);
 
         // If an Official NAM v0.5.0 WaveNet capture is loaded, run Stage 1 Pre-Articulation + Stage 2 NAM natively!
         if (useOfficialNam_ && officialNam_.isReady())
         {
-            // Stage 1: Dry-DI Pre-Amp Dynamic Articulation & Low-End Intermodulation Cleaner
-            // Sharpens 900-4500 Hz pick-attack transients AND trims muddy <240 Hz sustain bloom BEFORE clipping!
-            if (namPreAttackBoost_ > 0.01f || namPreSustainTight_ > 0.01f)
-            {
-                const float ax = std::abs(x);
-                preFastEnv_ = preFastA_ * preFastEnv_ + (1.0f - preFastA_) * ax;
-                preSlowEnv_ = preSlowA_ * preSlowEnv_ + (1.0f - preSlowA_) * ax;
-                const float onset = std::clamp((preFastEnv_ - preSlowEnv_) / (preSlowEnv_ + 1e-5f), 0.0f, 3.0f);
-                const float sustainFrac = 1.0f / (1.0f + 2.5f * onset); // 1 during sustain, ~0.15 on pick attack
-
-                const float pickBand = preAttLp_.process(preAttHp_.process(x));
-                const float subBand = preSubLp_.process(x);
-                x = x + (namPreAttackBoost_ * onset * pickBand) - (namPreSustainTight_ * 0.65f * sustainFrac * subBand);
-            }
-
-            if (namPreHpfActive_)
-                x = namPreHpf_.process(x);
-            if (namPreMidActive_)
-                x = namPreMid_.process(x);
-            // No DC blocker while the matched cabinet is on: the engine has none, the cabinet filter already removes
-            // DC, and a 25 Hz high-pass here shifts the phase of the whole low end against the engine's render.
+            x = namInput(x);
             if (!namResample_)
-            {
-                const float yDirect = officialNam_.processSample(x, controls_.gainScale);
-                return controls_.cabEnabled ? yDirect : dcBlockOut_.process(yDirect);
-            }
+                return namOutput(officialNam_.processSample(x, controls_.gainScale));
 
-            // The model was trained at another sample rate: host rate -> model rate -> model -> host rate, with the
-            // same filter the capture engine used.  Output is the engine's, namLatency_ samples later.
+            // The model was trained at another sample rate
             double up[8];
+            float z[8];
             const int nUp = namUp_.push(static_cast<double>(x), up, 8);
             for (int i = 0; i < nUp; ++i)
-            {
-                const double z = static_cast<double>(officialNam_.processSample(static_cast<float>(up[i]), controls_.gainScale));
-                double dn[8];
-                const int nDn = namDown_.push(z, dn, 8);
-                for (int q = 0; q < nDn; ++q)
-                    namOutRing_[static_cast<size_t>(namOutCount_++ & (kRing - 1))] = static_cast<float>(dn[q]);
-            }
-            const long long want = namInCount_++ - static_cast<long long>(namLatency_);
-            const float yNam = (want >= 0 && want < namOutCount_) ? namOutRing_[static_cast<size_t>(want & (kRing - 1))] : 0.0f;
-            return controls_.cabEnabled ? yNam : dcBlockOut_.process(yNam);
+                z[i] = officialNam_.processSample(static_cast<float>(up[i]), controls_.gainScale);
+            return namOutput(namResampledOut(z, nUp));
         }
 
         // If a Zero-Blur Differentiable Neural Amp capture is loaded, run it bit-for-bit natively!
@@ -505,26 +520,26 @@ public:
         const float y1 = processTubeSampleOS(s1);
 
         // Properly cascaded 4th-order anti-aliasing filter before 2:1 decimation
-        const float f0 = aaDown2_.process(aaDown1_.process(y0));
-        (void) f0;
+        aaDown2_.process(aaDown1_.process(y0));                  // result dropped (2:1 decimation); the filters must still run
         const float out = aaDown2_.process(aaDown1_.process(y1));
 
         return dcBlockOut_.process(out);
     }
 
-    inline float processSample(float x) noexcept
+    // The DI that keys the articulation stage, delayed by the same amount as the amp path
+    inline float delayedDi(float x) noexcept
     {
-        // the DI that keys the articulation stage is delayed by the same amount as the amp path
-        float dryDi = x;
-        if (namResample_)
-        {
-            dryRing_[static_cast<size_t>(dryCount_ & (kRing - 1))] = x;
-            const long long want = dryCount_ - static_cast<long long>(namLatency_);
-            dryDi = (want >= 0) ? dryRing_[static_cast<size_t>(want & (kRing - 1))] : 0.0f;
-            ++dryCount_;
-        }
-        float y = processPreampAndPoweramp(x);
+        if (!namResample_)
+            return x;
+        dryRing_[static_cast<size_t>(dryCount_ & (kRing - 1))] = x;
+        const long long want = dryCount_ - static_cast<long long>(namLatency_);
+        ++dryCount_;
+        return (want >= 0) ? dryRing_[static_cast<size_t>(want & (kRing - 1))] : 0.0f;
+    }
 
+    // 3. Everything after the amp: tone knobs, cabinet, articulation, gate gain, output
+    inline float postStage(float y, float dryDi, float gateGain) noexcept
+    {
         // Post-tone stack (user tweaks)
         y = bassEq_.process(y);
         y = midEq_.process(y);
@@ -543,6 +558,13 @@ public:
             // forwards; 2048 taps at the capture's rate, proportionally more at a higher host rate.)
             const float* win = &firBuf_[firIdx_ + 1];
             const float* rev = cabRun_.data();
+            float acc;
+            if (cabAvx_)
+            {
+                acc = namkernel::cabDotAvx(rev, win, cabLen);
+            }
+            else
+            {
             __m128 a0 = _mm_setzero_ps(), a1 = a0, a2 = a0, a3 = a0, a4 = a0, a5 = a0, a6 = a0, a7 = a0;
             for (int j = 0; j < cabLen; j += 32)
             {
@@ -558,7 +580,8 @@ public:
             const __m128 s4 = _mm_add_ps(_mm_add_ps(_mm_add_ps(a0, a1), _mm_add_ps(a2, a3)), _mm_add_ps(_mm_add_ps(a4, a5), _mm_add_ps(a6, a7)));
             alignas(16) float part[4];
             _mm_store_ps(part, s4);
-            const float acc = (part[0] + part[1]) + (part[2] + part[3]);
+            acc = (part[0] + part[1]) + (part[2] + part[3]);
+            }
 
             if (++firIdx_ >= cabLen)
                 firIdx_ = 0;
@@ -574,9 +597,9 @@ public:
         else if (articulation_.isActive())
             y = articulation_.processSample(dryDi, y);       // Unified Step 3: one-number articulation stage
 
-        // GATE gain (keyed by the clean DI above), applied to the finished sound
+        // GATE gain (keyed by the clean DI in inputStage), applied to the finished sound
         if (controls_.gateDb > -88.0f)
-            y *= gate_.gain();
+            y *= gateGain;
 
         // User output knob + gentle safety ceiling
         y *= outputLin_;
@@ -584,6 +607,64 @@ public:
             y = 0.94f * std::tanh(y / 0.94f);
 
         return y;
+    }
+
+    inline float processSample(float x) noexcept
+    {
+        const float dryDi = delayedDi(x);
+        const float y = processPreampAndPoweramp(x);
+        return postStage(y, dryDi, gate_.gain());
+    }
+
+    // A block: the same output as processSample for each sample in turn, bit for bit.  With an Official NAM capture
+    // the three parts run one after the other over the block, so the amp model gets its samples together and can
+    // compute several side by side (OfficialNamEngine::processBlock).  in and out may be the same.
+    void processBlock(const float* in, float* out, int n) noexcept
+    {
+        if (!(useOfficialNam_ && officialNam_.isReady()))
+        {
+            for (int i = 0; i < n; ++i) out[i] = processSample(in[i]);
+            return;
+        }
+        constexpr int kChunk = 128;
+        float dry[kChunk], gateGain[kChunk], pre[kChunk], amp[kChunk];
+        for (int pos = 0; pos < n; pos += kChunk)
+        {
+            const int m = std::min(kChunk, n - pos);
+            for (int i = 0; i < m; ++i)
+            {
+                const float x = in[pos + i];
+                dry[i] = delayedDi(x);
+                pre[i] = namInput(inputStage(x));
+                gateGain[i] = gate_.gain();
+            }
+            if (!namResample_)
+            {
+                officialNam_.processBlock(pre, amp, m, controls_.gainScale);
+            }
+            else
+            {
+                // every model-rate sample of the chunk first (through the amp together), then back to the host's rate
+                double up[8];
+                float z[kChunk * 8];                           // a host sample gives at most 8 model-rate samples (PolyResampler::push)
+                int nUp[kChunk], total = 0;
+                for (int i = 0; i < m; ++i)
+                {
+                    nUp[i] = namUp_.push(static_cast<double>(pre[i]), up, 8);
+                    for (int q = 0; q < nUp[i]; ++q) z[total + q] = static_cast<float>(up[q]);
+                    total += nUp[i];
+                }
+                officialNam_.processBlock(z, z, total, controls_.gainScale);
+                const float* zp = z;
+                for (int i = 0; i < m; ++i)
+                {
+                    amp[i] = namResampledOut(zp, nUp[i]);
+                    zp += nUp[i];
+                }
+            }
+            for (int i = 0; i < m; ++i)
+                out[pos + i] = postStage(namOutput(amp[i]), dry[i], gateGain[i]);
+        }
     }
 
 private:
@@ -656,9 +737,7 @@ private:
 
         const float y0 = processDiffAmpStepOS(s0);
         const float y1 = processDiffAmpStepOS(s1);
-        const float out = 0.5f * (y0 + y1);
-        diffAaPrev_ = y1;
-        return out;
+        return 0.5f * (y0 + y1);
     }
 
     inline float processTubeSampleOS(float x) noexcept
@@ -704,8 +783,7 @@ private:
     {
         inputLin_ = std::pow(10.0f, controls_.inputDb / 20.0f);
         outputLin_ = std::pow(10.0f, controls_.outputDb / 20.0f);
-        gateThresh_ = std::pow(10.0f, controls_.gateDb / 20.0f);
-        gate_.setThreshold(gateThresh_);
+        gate_.setThreshold(std::pow(10.0f, controls_.gateDb / 20.0f));
 
         const double hpf = std::clamp(static_cast<double>(params_.preHpfHz + controls_.tightHzOffset), 35.0, 650.0);
         preHpf_.setHighPass(sr_, hpf, 0.7071);
@@ -841,12 +919,9 @@ private:
     std::array<float, 1024> dryRing_ {};
     long long namOutCount_ = 0, namInCount_ = 0, dryCount_ = 0;
 
+    bool cabAvx_ = OfficialNamEngine::cpuHasAvx();
+
     DiKeyedGate gate_;
-    float gateThresh_ = 0.0003f;
-    float gateAttack_ = 0.99f;
-    float gateRelease_ = 0.999f;
-    float gateEnv_ = 0.0f;
-    float gateGain_ = 1.0f;
 
     float sagAttack_ = 0.99f;
     float sagRelease_ = 0.999f;
@@ -891,7 +966,7 @@ private:
     int diffPreIdx_ = 0;
     float diffPrevX_ = 0.0f;
     float diffHp1_ = 0.0f, diffHp2_ = 0.0f, diffLp1_ = 0.0f, diffLp2_ = 0.0f;
-    float diffSag_ = 0.0f, diffAaPrev_ = 0.0f;
+    float diffSag_ = 0.0f;
 };
 
 } // namespace tubforge

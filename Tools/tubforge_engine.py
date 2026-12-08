@@ -16,14 +16,21 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
+import sys
 import time
 import numpy as np
 import soundfile as sf
-from scipy.signal import butter, sosfilt, welch, fftconvolve, resample_poly
+from scipy.signal import butter, sosfilt, welch, fftconvolve, resample_poly, lfilter
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+
+if __name__ == "__main__":
+    # amp_clean.py and amp_finetune.py import this file by name.  Run as a script it is "__main__", and they would get a
+    # second copy of it, with its own cache of models and renders and its own choice of device: give them this one.
+    sys.modules.setdefault("tubforge_engine", sys.modules["__main__"])
 
 
 def emit_progress(pct: int, msg: str):
@@ -111,6 +118,8 @@ class OfficialNamWaveNet(nn.Module):
             self.layer_arrays.append(arr)
 
         self.head_scale = float(weights[pos]) if pos < len(weights) else float(cfg.get("head_scale", 0.02))
+        # how far back an output sample looks (4092 samples for a standard capture)
+        self.receptive_field = sum((lm.kernel_size - 1) * lm.dilation for arr in self.layer_arrays for lm in arr["layers"])
         self.eval()
 
     @staticmethod
@@ -185,21 +194,42 @@ def load_nam_cached(nam_path: str) -> OfficialNamWaveNet:
     return _NAM_CACHE[nam_path]
 
 
+# A whole take through a WaveNet in one piece needs several GB for its intermediate results (16 channels x 20 layers
+# x 2 million samples) and is slow for it.  The network only looks receptive_field samples back, so the take is
+# rendered in pieces of NAM_CHUNK samples, each with that much of the input in front of it; what belongs to the
+# history is dropped.  The samples are the same as in one piece: bit for bit on the CPU, and on the GPU for pieces
+# of 2^18 samples and more (checked on 9 amps at two drives; pieces of 2^17 differed by 1e-6).
+NAM_CHUNK = 1 << 19
+
+
+def _nam_pieces(model: OfficialNamWaveNet, x_rs: np.ndarray, dev) -> np.ndarray:
+    def run(v):
+        y = model(torch.from_numpy(v).view(1, 1, -1) if isinstance(dev, str) else torch.from_numpy(v).view(1, 1, -1).to(dev))[0, 0]
+        return (y if isinstance(dev, str) else y.to("cpu")).numpy().astype(np.float32)
+    n = len(x_rs)
+    if n <= NAM_CHUNK:
+        return run(x_rs)
+    out = np.empty(n, dtype=np.float32)
+    for a in range(0, n, NAM_CHUNK):
+        c = max(0, a - model.receptive_field)
+        out[a:a + NAM_CHUNK] = run(x_rs[c:a + NAM_CHUNK])[a - c:]
+    return out
+
+
 def _nam_forward(model: OfficialNamWaveNet, x_rs: np.ndarray) -> np.ndarray:
     """One amp render on the chosen device; any GPU failure drops the whole session back to the CPU."""
     global _NAM_DEVICE
     dev = nam_device()
-    xin = torch.from_numpy(x_rs).view(1, 1, -1)
     if not isinstance(dev, str):
         try:
-            return model(xin.to(dev))[0, 0].to("cpu").numpy().astype(np.float32)
+            return _nam_pieces(model, x_rs, dev)
         except Exception as e:
             print(f"[Device] GPU render failed ({str(e)[:120]}); continuing on CPU", flush=True)
             _NAM_DEVICE = "cpu"
             for k in list(_NAM_CACHE):
                 _NAM_CACHE[k] = _NAM_CACHE[k].to("cpu")
             model = model.to("cpu")
-    return model(xin)[0, 0].numpy().astype(np.float32)
+    return _nam_pieces(model, x_rs, "cpu")
 
 
 def apply_hpf_biquad(x: np.ndarray, sr: int, freq_hz: float) -> np.ndarray:
@@ -251,6 +281,19 @@ def apply_pre_articulation(x: np.ndarray, sr: int, attack_boost: float, sustain_
 _PRE_CACHE = {}
 
 
+def pre_chain(x_audio: np.ndarray, sr: int, pre_hpf_hz: float, pre_mid_db: float, pre_mid_hz: float,
+              pre_attack_boost: float, pre_sustain_tight: float) -> np.ndarray:
+    """The amp's input before its gain, at the host's rate (Stage 1 articulation, tight high-pass, mid push)."""
+    x = x_audio
+    if pre_attack_boost > 0.01 or pre_sustain_tight > 0.01:
+        x = apply_pre_articulation(x, sr, pre_attack_boost, pre_sustain_tight)
+    if pre_hpf_hz > 25.0:
+        x = apply_hpf_biquad(x, sr, pre_hpf_hz)
+    if abs(pre_mid_db) > 0.1:
+        x = apply_peak_biquad(x, sr, pre_mid_hz, pre_mid_db, q=1.0)
+    return np.asarray(x, dtype=np.float32)
+
+
 def run_nam_audio(nam_path: str, x_audio: np.ndarray, sr: int, input_gain_db: float = 0.0,
                   pre_hpf_hz: float = 0.0, pre_mid_db: float = 0.0, pre_mid_hz: float = 1100.0,
                   pre_attack_boost: float = 0.0, pre_sustain_tight: float = 0.0) -> np.ndarray:
@@ -265,14 +308,7 @@ def run_nam_audio(nam_path: str, x_audio: np.ndarray, sr: int, input_gain_db: fl
            round(pre_hpf_hz, 2), round(pre_mid_db, 2), round(pre_mid_hz, 1), round(pre_attack_boost, 3), round(pre_sustain_tight, 3))
     x_unit = _PRE_CACHE.get(key)
     if x_unit is None:
-        x = x_audio
-        if pre_attack_boost > 0.01 or pre_sustain_tight > 0.01:
-            x = apply_pre_articulation(x, sr, pre_attack_boost, pre_sustain_tight)
-        if pre_hpf_hz > 25.0:
-            x = apply_hpf_biquad(x, sr, pre_hpf_hz)
-        if abs(pre_mid_db) > 0.1:
-            x = apply_peak_biquad(x, sr, pre_mid_hz, pre_mid_db, q=1.0)
-        x = np.asarray(x, dtype=np.float32)
+        x = pre_chain(x_audio, sr, pre_hpf_hz, pre_mid_db, pre_mid_hz, pre_attack_boost, pre_sustain_tight)
         if sr != nam_sr:
             g = math.gcd(sr, nam_sr)
             x_unit = resample_poly(x, nam_sr // g, sr // g).astype(np.float32)
@@ -300,6 +336,44 @@ def run_nam_audio(nam_path: str, x_audio: np.ndarray, sr: int, input_gain_db: fl
 # ==============================================================================
 # 2. Universal Audio Loader & BS-Roformer-SW Guitar Isolation (with caching)
 # ==============================================================================
+ENGINE_VERSION = "0.1.11"
+
+
+def save_capture_source(path, di, song, stem, sr, meta):
+    """A capture's source: everything a later engine needs to redo the capture.  One .tubsource file (a zip): the DI,
+    the part of the song that was matched and, for a full mix, its separated guitar (so a retrain skips the separation).
+    It contains a piece of the recording, so it stays in its own folder on this PC and is never put inside a preset."""
+    import zipfile, tempfile
+    with tempfile.TemporaryDirectory() as td:
+        files = [("di.flac", di), ("song.flac", song)] + ([("stem.flac", stem)] if stem is not None else [])
+        for name, a in files:
+            sf.write(os.path.join(td, name), np.clip(np.asarray(a, dtype=np.float32), -1.0, 1.0), sr, format="FLAC", subtype="PCM_24")
+        meta = dict(meta, sampleRate=int(sr), engineVersion=ENGINE_VERSION, format=1)
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as z:
+            z.writestr("source.json", json.dumps(meta))
+            for name, _ in files:
+                z.write(os.path.join(td, name), name)
+    print(f"[Source] kept for retraining: {path} ({os.path.getsize(path) / 1e6:.1f} MB)", flush=True)
+
+
+def open_capture_source(path):
+    """Unpacks a .tubsource next to the system temp folder; returns its description with the paths of its audio."""
+    import zipfile, tempfile
+    td = os.path.join(tempfile.gettempdir(), "TubeForgeSource_" + hashlib.sha256(os.path.abspath(path).encode()).hexdigest()[:12])
+    os.makedirs(td, exist_ok=True)
+    with zipfile.ZipFile(path) as z:
+        names = set(z.namelist())
+        for name in ("source.json", "di.flac", "song.flac", "stem.flac"):       # only these, by name: nothing else is written
+            if name in names:
+                with open(os.path.join(td, name), "wb") as f_o:
+                    f_o.write(z.read(name))
+    meta = json.load(open(os.path.join(td, "source.json"), encoding="utf-8"))
+    meta["di"], meta["song"] = os.path.join(td, "di.flac"), os.path.join(td, "song.flac")
+    meta["stem"] = os.path.join(td, "stem.flac") if "stem.flac" in names else None
+    return meta
+
+
 def load_any_audio(path: str):
     try:
         data, sr = sf.read(path, dtype="float32")
@@ -535,6 +609,7 @@ def solve_min_phase_cab_ir_clean(pred_act: np.ndarray, tgt_act: np.ndarray, sr: 
 # Step 1C (Unified): Mix-Dominance Trust Mask.  TRUST["mode"] == "off" keeps the base engine bit-for-bit.
 # ------------------------------------------------------------------------------
 TRUST = {"mode": "off", "top": "base", "tt": None, "last": {}}
+CAB_LOW_HZ = (300.0, 600.0)
 AIR_PULL_MAX_DB = 4.0
 
 
@@ -564,7 +639,19 @@ def solve_cab_ir(pred_audio: np.ndarray, pred_act: np.ndarray, tgt_act_local: np
         T, P, used = tt.curves(pred_audio, want)
         t_db = np.interp(freqs, tt.f, T); p_db = np.interp(freqs, tt.f, P)
     cab_frac = float(TRUST.get("cab_frac", 24.0)) if final else 24.0
-    sm = lambda v: np.concatenate([[0.0], tmk.frac_oct_smooth_db(freqs[1:], v[1:], cab_frac)])
+    low_frac = float(TRUST.get("cab_low_frac", 0.0)) if final else 0.0
+
+    def sm(v):
+        fine = tmk.frac_oct_smooth_db(freqs[1:], v[1:], cab_frac)
+        if low_frac > 0.0:
+            # Below CAB_LOW_HZ[0] the match is only as fine as 1/low_frac octave (blending back to cab_frac by
+            # CAB_LOW_HZ[1]).  A 1/12-octave window is narrower than the spacing of a low note's harmonics, so down
+            # there the "cab" would otherwise record which notes the DI and the record happened to play (peaks and
+            # notches of 15-30 dB when they are not the same notes): it buries chord notes and rings for 30 ms.
+            coarse = tmk.frac_oct_smooth_db(freqs[1:], v[1:], low_frac)
+            w = np.clip(np.log2(CAB_LOW_HZ[1] / np.maximum(freqs[1:], 1.0)) / math.log2(CAB_LOW_HZ[1] / CAB_LOW_HZ[0]), 0.0, 1.0)
+            fine = w * coarse + (1.0 - w) * fine
+        return np.concatenate([[0.0], fine])
     ts, ps = sm(t_db), sm(p_db); ts[0], ps[0] = ts[1], ps[1]
     smooth_db = ts - ps
     pull = 1.0 if used == "heard" else float(TRUST.get("air_pull", 0.0))
@@ -641,6 +728,7 @@ def solve_cab_ir(pred_audio: np.ndarray, pred_act: np.ndarray, tgt_act_local: np
 # for free-play DIs the base selector is kept.
 # ------------------------------------------------------------------------------
 SEL = {"mode": "base", "stem_win": None, "w_win": None, "start": 0, "stem_full": None, "w_full": None, "terms": {}}
+_SEL_REF_LP = {}        # (whole take?, length) -> (the stem array it was made from, that stem low-passed for sel_loss)
 SEL_TERMS = set(os.environ.get("TF_SEL_TERMS", "mel,spec").split(","))
 
 
@@ -670,7 +758,12 @@ def sel_loss(wet: np.ndarray, fp: dict, tgt_fp: dict, eq_dev: float, sr: int) ->
     stem_ref, w_ref = (SEL["stem_full"], SEL["w_full"]) if full else (SEL["stem_win"], SEL["w_win"])
     n = min(len(wet), len(stem_ref))
     sos = butter(8, 6000.0, btype="lowpass", fs=sr, output="sos")       # the stem above ~6.5 kHz is not evidence
-    a = _sosfilt(sos, wet[:n].astype(np.float64)); b = _sosfilt(sos, stem_ref[:n].astype(np.float64))
+    a = _sosfilt(sos, wet[:n].astype(np.float64))
+    hit = _SEL_REF_LP.get((full, n))            # the stem's side is the same for every candidate: filtered once
+    if hit is None or hit[0] is not stem_ref:
+        hit = (stem_ref, _sosfilt(sos, stem_ref[:n].astype(np.float64)))
+        _SEL_REF_LP[(full, n)] = hit
+    b = hit[1]
     nfr = (n - 4096) // 1024 + 1
     idx = np.clip((np.arange(nfr) * 1024 + 2048) // 256, 0, len(w_ref) - 1)
     strict = w_ref[idx] > 0.5
@@ -761,9 +854,9 @@ class PerceptualPolishMLP(nn.Module):
 
 
 def train_and_apply_perceptual_polish(dry_di: np.ndarray, wet_post_cab: np.ndarray,
-                                      target_guitar: np.ndarray, sr: int, steps: int = 260, bypass: bool = False):
+                                      target_guitar: np.ndarray, sr: int, steps: int = 260):
     """
-    Universal Stage 3 Neural Perceptual Polish:
+    Universal Stage 3 Neural Perceptual Polish (--polish v1 only; the default capture does not use it):
     Trains a lightweight DI-sidechained 4-band Neural Articulation & Dynamics MLP in ~5s on CPU!
     Matches the target's exact 4-band:
       1. Valley Depth / Note-to-Note Separation (p15..p90 envelope quantiles in dB)
@@ -910,16 +1003,38 @@ def train_and_apply_perceptual_polish(dry_di: np.ndarray, wet_post_cab: np.ndarr
     rms_post = float(np.sqrt(np.mean(extract_active(out, sr, -42.0) ** 2))) + 1e-8
     trim = float(np.clip(rms_pre / rms_post, 0.5, 2.0))
     out *= trim
-    if bypass:
-        # --polish v2 / off: the 4-band network is not used at all (not even its filterbank, which is not flat at unity);
-        # only the static Stage 5 de-fizz choice below still runs.
-        out = wet_post_cab.astype(np.float32).copy()
-        trim = 1.0
 
-    # Stage 5: Target-Adaptive Post-Polish De-Fizz Optimizer (eliminates modulation fizz > target's speaker knee!)
-    # Matches C++ PerceptualPolishEngine::deFizz1_/deFizz2_ (cascaded 2nd-order Butterworth LPF) 1:1!
-    from scipy.signal import lfilter
+    out, best_df_hz = choose_defizz(out, target_guitar, sr)
 
+    # Verify final 4-band stats
+    with torch.no_grad():
+        g_eval, _ = mlp(feat_act_t)
+        _, fq, ff, fm = band_perceptual_stats(wet_act_env * g_eval)
+        print(f"[Stage 3 Neural Polish trained in {time.time()-t0:.1f}s] 4-Band Mod (4-18Hz) Target vs Polished:", flush=True)
+        for bi, bname in enumerate(["Sub/Chug ", "LowMid   ", "Pick/Bite", "Presence "]):
+            vd_t = float(t_quants[5, bi] - t_quants[1, bi])
+            vd_p = float(fq[5, bi] - fq[1, bi])
+            print(f"  {bname}: mod {t_mod[bi]*100:4.1f}% -> {fm[bi]*100:4.1f}% | valley {vd_t:4.1f}dB -> {vd_p:4.1f}dB | flux {t_flux[bi]:.3f} -> {ff[bi]:.3f}", flush=True)
+
+    weights_dict = {
+        "w1": mlp.fc1.weight.detach().cpu().numpy().ravel().tolist(),
+        "b1": mlp.fc1.bias.detach().cpu().numpy().ravel().tolist(),
+        "w2": mlp.fc2.weight.detach().cpu().numpy().ravel().tolist(),
+        "b2": mlp.fc2.bias.detach().cpu().numpy().ravel().tolist(),
+        "w3": mlp.fc3.weight.detach().cpu().numpy().ravel().tolist(),
+        "b3": mlp.fc3.bias.detach().cpu().numpy().ravel().tolist(),
+        "featMean": feat_mean.tolist(),
+        "featStd": feat_std.tolist(),
+        "outputTrim": trim,
+        "deFizzLpfHz": float(best_df_hz),
+    }
+    return out, weights_dict
+
+
+def choose_defizz(out: np.ndarray, target_guitar: np.ndarray, sr: int):
+    """Stage 5: Target-Adaptive De-Fizz.  Picks the static low-pass (or none) that keeps 4-9.5 kHz closest to the
+    record, and returns the render through it and its cutoff (0 = none).
+    Matches C++ deFizz1_/deFizz2_ (cascaded 2nd-order Butterworth LPF) 1:1!"""
     def apply_cascaded_lp(sig: np.ndarray, f0: float) -> np.ndarray:
         if f0 <= 1500.0 or f0 >= sr * 0.44:
             return sig
@@ -964,32 +1079,8 @@ def train_and_apply_perceptual_polish(dry_di: np.ndarray, wet_post_cab: np.ndarr
             best_df_hz = cand_hz
             best_df_out = cand_sig
 
-    out = best_df_out
     print(f"[Stage 5 Adaptive De-Fizz] Selected cutoff = {best_df_hz:.0f} Hz (4-9.5 kHz MAE = {best_df_err:.2f} dB)", flush=True)
-
-    # Verify final 4-band stats
-    with torch.no_grad():
-        g_eval, _ = mlp(feat_act_t)
-        _, fq, ff, fm = band_perceptual_stats(wet_act_env * g_eval)
-        print(f"[Stage 3 Neural Polish trained in {time.time()-t0:.1f}s] 4-Band Mod (4-18Hz) Target vs Polished:", flush=True)
-        for bi, bname in enumerate(["Sub/Chug ", "LowMid   ", "Pick/Bite", "Presence "]):
-            vd_t = float(t_quants[5, bi] - t_quants[1, bi])
-            vd_p = float(fq[5, bi] - fq[1, bi])
-            print(f"  {bname}: mod {t_mod[bi]*100:4.1f}% -> {fm[bi]*100:4.1f}% | valley {vd_t:4.1f}dB -> {vd_p:4.1f}dB | flux {t_flux[bi]:.3f} -> {ff[bi]:.3f}", flush=True)
-
-    weights_dict = {
-        "w1": mlp.fc1.weight.detach().cpu().numpy().ravel().tolist(),
-        "b1": mlp.fc1.bias.detach().cpu().numpy().ravel().tolist(),
-        "w2": mlp.fc2.weight.detach().cpu().numpy().ravel().tolist(),
-        "b2": mlp.fc2.bias.detach().cpu().numpy().ravel().tolist(),
-        "w3": mlp.fc3.weight.detach().cpu().numpy().ravel().tolist(),
-        "b3": mlp.fc3.bias.detach().cpu().numpy().ravel().tolist(),
-        "featMean": feat_mean.tolist(),
-        "featStd": feat_std.tolist(),
-        "outputTrim": trim,
-        "deFizzLpfHz": float(best_df_hz),
-    }
-    return out, weights_dict
+    return best_df_out, best_df_hz
 
 
 def shared_root(root_dir: str) -> str:
@@ -1003,12 +1094,243 @@ def shared_root(root_dir: str) -> str:
     return ""
 
 
+def nam_is_wavenet(path: str) -> bool:
+    """True for a .nam file the plugin can play (WaveNet); False for LSTM and other models, or unreadable files."""
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            head = f.read(4096)
+        m = re.search(r'"architecture"\s*:\s*"([^"]+)"', head)
+        return bool(m) and m.group(1) == "WaveNet"
+    except OSError:
+        return False
+
+
+# Experimental engine variants (all off by default = the engine as released):
+#   bank "all"   : also audition every other WaveNet capture of the open-source NAM collection (GPL-3.0)
+#   fizz_w > 0   : artifact detector in the loop - candidates are scored on how harmonic vs hash-like they sound
+#                  (Tools/fizz_meter.py) against the record, mostly 5-10 kHz where captures turn to fizz
+#   finetune > 0 : the chosen amp network is fine-tuned toward the record (Tools/amp_finetune.py)
+#   real_cab     : the matched cab is rebuilt on a real (public-domain) cab IR plus a gentle correction
+#   clean_w > 0  : amp/drive candidates are also scored on the noise they let through under the notes (hash_db)
+# On by default (not an experiment):
+#   clean_amp    : the chosen amp network is taught to ignore noise and to stay silent when nothing is played
+#                  (Tools/amp_clean.py), kept only while it is still the same amp; --clean-amp 0 switches it off
+VARIANT = {"bank": "core", "fizz_w": 0.0, "h_tgt": None, "finetune": 0, "real_cab": False, "fizz_retry": False, "ft_tex": 1.2, "ft_reg": 1.0, "ft_lr": 3e-4, "ft_anchor": 0.0, "clean_w": 0.0, "clean_amp": 1500, "clean_amp_w": 100.0, "clean_amp_s": 300.0}
+FIZZ_BAND_W = (0.25, 0.5, 1.0)          # weight of the 1.25-2.5k, 2.5-5k, 5-10k bands in the fizz term
+SEP_BIAS = (0.10, 0.08, -0.60)          # separator bias of the meter (stem minus true guitar, measured on a real
+                                        # multitrack): the stem reads slightly cleaner below 5 kHz, fizzier above
+
+
+def fizz_target(stem: np.ndarray, sr: int):
+    import fizz_meter as fm
+    h = fm.harmonicity(stem, sr)
+    return [v - b for v, b in zip((h["1.25-2.5k"], h["2.5-5k"], h["5-10k"]), SEP_BIAS)]
+
+
+def fizz_penalty(wet: np.ndarray, sr: int) -> float:
+    if VARIANT["fizz_w"] <= 0.0 or VARIANT["h_tgt"] is None:
+        return 0.0
+    import fizz_meter as fm
+    h = fm.harmonicity(wet, sr)
+    hv = (h["1.25-2.5k"], h["2.5-5k"], h["5-10k"])
+    # only "more hash than the record" is penalised in full; cleaner than the record counts half
+    d = [(t - v) if v < t else 0.5 * (v - t) for v, t in zip(hv, VARIANT["h_tgt"])]
+    return float(VARIANT["fizz_w"] * sum(w * x for w, x in zip(FIZZ_BAND_W, d)))
+
+
+# Hash: how much of a tiny hiss on the DI comes out under the notes.  A high-gain rig amplifies whatever rides on a
+# note (hiss, hum, string and pick scrape) far more than the note itself: with the amp that the match alone picks, a
+# hiss 70 dB under the DI comes out only ~20 dB under the chords.  Amps and drives that match the record equally
+# well differ by tens of dB here, so the selector takes it into account (--clean).
+# Measured by running the candidate twice, on the DI and on the DI plus a hiss 70 dB under its playing level; the
+# result is the difference between the two renders in dB under the render (more negative = cleaner).
+HASH = {"seg": None, "hiss": None}
+
+
+def hash_prepare(di: np.ndarray, sr: int):
+    n = int(6 * sr)
+    if len(di) <= n:
+        seg = di
+    else:                                   # the 6 s with the most playing
+        e = np.cumsum(np.asarray(di, dtype=np.float64) ** 2)
+        k = int(np.argmax(e[n::sr // 2] - e[:-n:sr // 2])) * (sr // 2)
+        seg = di[k:k + n]
+    act = extract_active(seg, sr, -50.0)
+    lvl = float(np.sqrt(np.mean(act ** 2))) + 1e-9 if len(act) else 1e-3
+    HASH["seg"] = np.asarray(seg, dtype=np.float32)
+    HASH["hiss"] = (np.random.default_rng(11).standard_normal(len(seg)) * lvl * 10 ** (-70 / 20)).astype(np.float32)
+
+
+def hash_db(amp_path: str, sr: int, ir, **kw) -> float:
+    a = run_nam_audio(amp_path, HASH["seg"], sr, **kw)
+    b = run_nam_audio(amp_path, HASH["seg"] + HASH["hiss"], sr, **kw)
+    if ir is not None:
+        a = fftconvolve(a, ir, mode="full")[:len(HASH["seg"])]; b = fftconvolve(b, ir, mode="full")[:len(HASH["seg"])]
+    return float(10.0 * np.log10((np.mean((b - a) ** 2) + 1e-20) / (np.mean(a ** 2) + 1e-20)))
+
+
+# CHORD CLARITY in the amp choice (--chord-clarity).  At equal saturation the bank's amps differ by 9 dB in how well
+# the notes of a chord stay apart (CHIR, Tools/chord_meter.py), far more than any filter before or after the amp can
+# change; and the cab match brings each candidate to the record's tone anyway.  So every candidate also plays six
+# test chords at the player's level through its own matched cab, and each dB of CHIR takes CLAR["w"] off its loss:
+# the match to the record still decides between amps that differ clearly, clarity decides between near ties.
+# FAST NOTES: the same choice also hears the player's own fast single notes (picks 60-170 ms apart in the DI) through
+# each candidate and its cab: how noise-like they come out with the tone taken out (chord_meter.meter_fast, 0.41 for a
+# clean amp, 0.50 for the washiest high-gain one; a player's amp sim that sounds clean on them read 0.43, the bank's
+# high-gain amps 0.46-0.50).  CLAR["fw"] per unit of that figure above 0.45 is added to the loss.  No fast notes in the
+# DI = no such term.
+# OFF by default (--fast-notes 0).  Tried at 4 on a full capture: the candidates that reach the final rounds differ by
+# only 0.02, less than the same amp moves with its drive, so the term mostly tipped a close tone contest - to an amp
+# that ended WORSE after the amp training (fast notes 0.419 instead of 0.397, noise under chords -58.7
+# instead of -65.7 dB, chord endings -11 instead of -20 dB).  The figure of the untrained amp does not predict the
+# figure of the finished capture.  The measure itself is sound for judging finished captures (bench/fast_notes.py).
+CLAR = {"w": 0.0, "x": None, "marks": None, "fw": 0.0, "fx": None, "fmarks": None}
+
+
+def clarity_bonus(amp_path: str, sr: int, ir, tag: str = "", **kw) -> float:
+    import chord_meter as cm
+    out, said = 0.0, []
+    if CLAR["w"] > 0.0 and CLAR["x"] is not None:
+        y = fftconvolve(run_nam_audio(amp_path, CLAR["x"], sr, **kw), ir, mode="full")[:len(CLAR["x"])]
+        c = cm.meter_chir(y, CLAR["marks"], sr)
+        out -= CLAR["w"] * c; said.append(f"chord clarity {c:.1f} dB")
+    if CLAR["fw"] > 0.0 and CLAR["fx"] is not None:
+        y = fftconvolve(run_nam_audio(amp_path, CLAR["fx"], sr, **kw), ir, mode="full")[:len(CLAR["fx"])]
+        fl = cm.meter_fast(y, CLAR["fmarks"], sr)
+        out += CLAR["fw"] * (fl - 0.45); said.append(f"fast notes {fl:.3f}")
+    if tag and said:
+        print(f"[Clarity] {tag}: " + ", ".join(said), flush=True)
+    return out
+
+
+# TOP CLOSE.  Above 5 kHz a capture can have the record's LEVEL and still sound harsh, "as if it had no cabinet": the
+# record's guitar has structure up there, a captured high-gain amp fills the same band with fizz.  So the cab is closed
+# above 5 kHz (untouched to 5 kHz, the full amount from 6 kHz up: the shape of a real cab's top) by an amount that
+# follows how much more hash-like the capture is than the record there (Tools/fizz_meter.py, 5-10 kHz):
+#   dB = TOP_CLOSE_PER_DB x (record's harmonicity - capture's), at most 12 dB.
+# 5.8 puts Waking the Demon at 4 dB, the amount picked by ear on 2026-12-02 on a full capture: 8 dB was right for the
+# harshness but left the attack feeling constrained; a GENTLE slope muffled the pick region, which is why the cut is
+# steep.  (Real harmonics up there instead of fizz would be the better answer; an exciter fed from the DI and
+# training the amp for structure up to 9 kHz were both tried and did not produce any.)
+TOP_CLOSE_PER_DB = 5.8
+# The "sh" under the notes sits lower: a high-gain amp model fills 2.5-6 kHz with hash where the record's guitar (and
+# a good amp sim) still has harmonics, and the matched cab then puts that hash at the record's level.  On a bright
+# record that is a lot of hash.  Rule: if the capture's 2.5-5 kHz is less harmonic than the record's, its 4-6 kHz may
+# sit no higher than FIZZ_CEILING_DB under its 250-1000 Hz body; the cab comes down above 3.5-4.5 kHz by the excess,
+# at most 6 dB.  The ceiling is the user's ear on a bright record (-11.0 there, 4 dB down chosen over 7 dB, over a
+# cut from 2.5 kHz and over less drive, which did not move the band); a darker record whose captures they find
+# reasonable sits at -12.9 and loses 2 dB.  (Scaling the cut by the harmonicity deficit itself was tried first: it
+# cut the dark record more than the bright one.)
+# OFF by default.  The user picked the 4 dB cut among variants of the capture alone, then heard the result next to the
+# record's own guitar and found the capture WITHOUT the cut "better and closer".  Kept as an option (--fizz-ceiling -15).
+FIZZ_CEILING_DB = -15.0
+MATCH_TOP_HZ = 4500.0   # up to here the match percentage counts every difference; above it, to MATCH_ADDED_TOP_HZ, only
+MATCH_ADDED_TOP_HZ = 7500.0   # what the capture has MORE than the record (see where it is computed)
+
+
+def shape_cab(ir: np.ndarray, f_pts, db_pts, sr: int) -> np.ndarray:
+    """The cab with a gain curve (dB at f_pts, on a log frequency axis, held flat outside) added, minimum phase."""
+    n = 1 << 14
+    H = np.abs(np.fft.rfft(np.asarray(ir, dtype=np.float64), n)); f = np.fft.rfftfreq(n, 1.0 / sr)
+    g = np.interp(np.log(np.maximum(f, 1.0)), np.log(np.asarray(f_pts, dtype=np.float64)), np.asarray(db_pts, dtype=np.float64))
+    ln = np.log(np.maximum(H, 1e-9)) + g * (math.log(10.0) / 20.0)
+    full = np.concatenate([ln, ln[-2:0:-1]]); cep = np.fft.ifft(full).real; m = len(full)
+    cep[1:m // 2] *= 2.0; cep[m // 2 + 1:] = 0.0
+    out = np.fft.ifft(np.exp(np.fft.fft(cep))).real[:len(ir)].copy()
+    out[-160:] *= 0.5 * (1.0 + np.cos(np.pi * np.linspace(0.0, 1.0, 160)))
+    return out.astype(np.float32)
+
+
+def floor_excess(wet: np.ndarray, record: np.ndarray, sr: int):
+    """(band centres, dB by which the capture's noise-like floor is above the record's per band, notes capture minus
+    record per band): fizz_meter.note_floor of both, each under its own body"""
+    import fizz_meter as fm
+    a, b = fm.note_floor(wet, sr), fm.note_floor(record, sr)
+    fc = [math.sqrt(lo * hi) for lo, hi in fm.PART_BANDS]
+    return fc, [max(0.0, x[1] - y[1]) for x, y in zip(a, b)], [x[0] - y[0] for x, y in zip(a, b)], [x[1] - y[1] for x, y in zip(a, b)]
+
+
+def fizz_close_db(wet: np.ndarray, record: np.ndarray, sr: int, ceiling_db: float, most: float = 6.0):
+    """(dB to lower the cab above 3.5-4.5 kHz, the capture's 4-6 kHz level under its body, harmonicity capture, record)"""
+    import fizz_meter as fm
+    h_c = fm.harmonicity(np.asarray(wet, dtype=np.float64), sr)["2.5-5k"]; h_r = fm.harmonicity(np.asarray(record, dtype=np.float64), sr)["2.5-5k"]
+    f, Pw = welch(extract_active(wet, sr, -42.0), fs=sr, nperseg=4096)
+    lvl = 10.0 * math.log10(float(np.mean(Pw[(f >= 4000.0) & (f < 6000.0)])) + 1e-20) - 10.0 * math.log10(float(np.mean(Pw[(f >= 250.0) & (f < 1000.0)])) + 1e-20)
+    return (float(np.clip(lvl - ceiling_db, 0.0, most)) if h_c < h_r else 0.0), float(lvl), float(h_c), float(h_r)
+
+
+def top_close_db(wet: np.ndarray, record: np.ndarray, sr: int, per_db: float):
+    import fizz_meter as fm
+    h_c = fm.harmonicity(np.asarray(wet, dtype=np.float64), sr)["5-10k"]; h_r = fm.harmonicity(np.asarray(record, dtype=np.float64), sr)["5-10k"]
+    return float(np.clip(per_db * (h_r - h_c), 0.0, 12.0)), float(h_c), float(h_r)
+
+
+def close_top(ir: np.ndarray, db: float, sr: int, f_lo: float = 5000.0, f_hi: float = 6000.0) -> np.ndarray:
+    """The cab with its top closed by db above f_hi (nothing changed up to f_lo), minimum phase, same length."""
+    n = 1 << 14
+    H = np.abs(np.fft.rfft(np.asarray(ir, dtype=np.float64), n)); f = np.fft.rfftfreq(n, 1.0 / sr)
+    g = np.clip((f - f_lo) / (f_hi - f_lo), 0.0, 1.0) * (-db)
+    ln = np.log(np.maximum(H, 1e-9)) + g * (math.log(10.0) / 20.0)
+    full = np.concatenate([ln, ln[-2:0:-1]]); cep = np.fft.ifft(full).real; m = len(full)
+    cep[1:m // 2] *= 2.0; cep[m // 2 + 1:] = 0.0
+    out = np.fft.ifft(np.exp(np.fft.fft(cep))).real[:len(ir)].copy()
+    out[-160:] *= 0.5 * (1.0 + np.cos(np.pi * np.linspace(0.0, 1.0, 160)))
+    return out.astype(np.float32)
+
+
+def frame_db(v: np.ndarray, sr: int) -> np.ndarray:
+    """Level per 10 ms frame, dB."""
+    hop = sr // 100
+    m = len(v) // hop
+    return 10 * np.log10(np.mean(np.asarray(v, dtype=np.float64)[:m * hop].reshape(m, hop) ** 2, 1) + 1e-24)
+
+
+def chord_ends(d: np.ndarray):
+    """Where chords end in a DI (d = its frame_db): it drops 9 dB under its playing level and is 24 dB under it 0.1 s
+    later.  Returns (frame indices, mask of loud frames)."""
+    top = np.percentile(d, 90)
+    return [i for i in range(10, len(d) - 30) if d[i - 1] > top - 9 and d[i] <= top - 9 and d[i + 10] < top - 24], d > top - 8
+
+
+def chord_tail_db(di: np.ndarray, wet: np.ndarray, sr: int):
+    """Level 80-140 ms after a chord is muted, in dB under the level of loud playing (None: fewer than 3 chord endings)."""
+    d = frame_db(di, sr); l = frame_db(wet, sr); n = min(len(d), len(l)); d = d[:n]; l = l[:n]
+    ends, loud = chord_ends(d)
+    if len(ends) < 3:
+        return None
+    return float(np.mean([np.mean(l[e + 8:e + 14]) for e in ends]) - np.median(l[loud]))
+
+
+def clean_cost(h_db: float) -> float:
+    """Selector cost of a candidate's hash: nothing below -60 dB (inaudible), then CLEAN_W per 10 dB."""
+    return float(VARIANT["clean_w"] * max(0.0, h_db + 60.0) / 10.0)
+
+
+# Clean amp: strength of the noise term per round (times --clean-amp-weight), and what "still the same amp" means:
+# waveform difference to the original amp on the clean DI (dB), 1/3-octave tone shift of loud and of dying notes
+# (dB rms), level of dying notes against loud ones (dB); the same for the DI played 20 dB softer
+CLEAN_ROUNDS = (1.0, 3.0, 10.0)
+CLEAN_LIMITS = {"error": -10.0, "shift": 0.5, "dying_shift": 1.0, "dying_level": 1.0, "soft_level": 1.5, "soft_shift": 1.0,
+                "thd_drop": 3.5}      # chord training: single notes may lose at most this much distortion (dB of THD);
+                                      # by ear (2026-12-02) 3.0 keeps the bite of the strum, 3.8 starts to sound clean
+
+USER_AMP_DIRS = []      # --user-amps: your own amp captures (the plugin passes Documents\TubeForge\Captures\My amps)
+
+
 def load_v6_amp_bank(root_dir: str):
-    """Curated core bank (v6 winning amps + full genre coverage + any user-dropped .nam files)."""
+    """The stock amps (the Captures pack, or Models/bank_config.json in a development folder) + your own .nam files."""
+    pack_cfg = os.path.join(root_dir, "Captures", "captures.json")
     cfg_path = os.path.join(root_dir, "Models", "bank_config.json")
     amps = []
     shared = shared_root(root_dir)
-    if os.path.exists(cfg_path):
+    if os.path.exists(pack_cfg):
+        with open(pack_cfg, "r", encoding="utf-8") as f:
+            pack = json.load(f)
+        for a in pack.get("amps", []):
+            p = os.path.join(root_dir, "Captures", "Amps", a["file"])
+            if os.path.exists(p):
+                amps.append({"name": a["name"], "path": p, "category": a.get("category", "metal")})
+    elif os.path.exists(cfg_path):
         with open(cfg_path, "r", encoding="utf-8") as f:
             cfg = json.load(f)
         for a in cfg.get("amps", []):
@@ -1017,19 +1339,52 @@ def load_v6_amp_bank(root_dir: str):
                 p = os.path.join(shared, a["path"])
             if os.path.exists(p):
                 amps.append({"name": a["name"], "path": p, "category": a.get("category", "metal")})
-    for p in sorted(glob.glob(os.path.join(root_dir, "Models", "User_NAMs", "*.nam"))):
-        amps.append({"name": "User: " + os.path.splitext(os.path.basename(p))[0], "path": p, "category": "user"})
+    if VARIANT["bank"] == "all":
+        have = {os.path.basename(a["path"]).lower() for a in amps}
+        for d in (os.path.join(root_dir, "Models", "NAM_models"), os.path.join(root_dir, "Captures", "Amps")):
+            for p in sorted(glob.glob(os.path.join(d, "*.nam"))):
+                if os.path.basename(p).lower() in have or not nam_is_wavenet(p):
+                    continue
+                have.add(os.path.basename(p).lower())
+                amps.append({"name": os.path.splitext(os.path.basename(p))[0][:48], "path": p, "category": "extra"})
+    seen = set()
+    for d in [os.path.join(root_dir, "Models", "User_NAMs")] + USER_AMP_DIRS:
+        for p in sorted(glob.glob(os.path.join(d, "*.nam"))):
+            key = os.path.normcase(os.path.abspath(p))
+            if key in seen:
+                continue
+            seen.add(key)
+            if not nam_is_wavenet(p):
+                print("Skipping " + os.path.basename(p) + ": not a WaveNet .nam model", flush=True)
+                continue
+            amps.append({"name": "User: " + os.path.splitext(os.path.basename(p))[0], "path": p, "category": "user"})
     return amps
 
 
 def main():
     parser = argparse.ArgumentParser(description="TubeForge - Gemini Default Engine (v6 Articulated)")
     parser.add_argument("di_wav")
-    parser.add_argument("target_wav")
+    parser.add_argument("target_wav", nargs="?", default=None)
+    parser.add_argument("--save-source", default=None, help="Also write the capture's source (the DI, the part of the song and its separated guitar) to this .tubsource file, so the capture can be retrained later")
+    parser.add_argument("--source-name", default=None, help="Name of the capture's source file, written into the preset (captureSource)")
     parser.add_argument("--preset", required=True)
     parser.add_argument("--out-wav", default=None)
     parser.add_argument("--mode", choices=["auto", "mix", "isolated"], default="auto")
     parser.add_argument("--root", default=None)
+    parser.add_argument("--user-amps", action="append", default=[], help="A folder of your own .nam amp captures (may repeat)")
+    parser.add_argument("--bank", choices=["core", "all"], default="core", help="all = also every other open-source NAM capture")
+    parser.add_argument("--fizz-aware", type=float, default=0.0, help="Weight of the fizz detector in amp/drive selection (0 = off)")
+    parser.add_argument("--finetune", type=int, default=0, help="Fine-tune steps of the chosen amp network toward the record (0 = off)")
+    parser.add_argument("--real-cab", action="store_true", help="Rebuild the cab on the closest real public-domain cab IR")
+    parser.add_argument("--ft-texture", type=float, default=1.2, help="Weight of the fizz term in the fine-tune loss (0 = sound only)")
+    parser.add_argument("--ft-reg", type=float, default=1.0, help="Fine-tune: pull back toward the original weights")
+    parser.add_argument("--ft-lr", type=float, default=3e-4, help="Fine-tune: learning rate")
+    parser.add_argument("--ft-anchor", type=float, default=0.0, help="Fine-tune: weight of the whole-take tone anchor")
+    parser.add_argument("--fizz-retry", action="store_true", help="After the capture, measure the fizz; if it is clearly above the record's, fine-tune the amp (more steps)")
+    parser.add_argument("--clean", type=float, default=0.0, help="Weight of the hash (noise let through under the notes) in amp/drive selection (0 = off)")
+    parser.add_argument("--clean-amp", type=int, default=1500, help="Training steps (over 3 rounds) that teach the chosen amp to ignore noise on its input and to stay silent when nothing is played (0 = off)")
+    parser.add_argument("--clean-amp-seconds", type=float, default=300.0, help="Clean amp: time budget for the training (a PC without a usable GPU stops each round early)")
+    parser.add_argument("--clean-amp-weight", type=float, default=100.0, help="Clean amp: weight of the noise term against staying the same amp")
     parser.add_argument("--stem-cache", default=None)
     parser.add_argument("--seconds", type=float, default=45.0)
     parser.add_argument("--target-start", type=float, default=None, help="Use the song only from here (seconds)")
@@ -1046,11 +1401,27 @@ def main():
                              "off = none")
     parser.add_argument("--tone-level", type=float, default=0.5,
                         help="Fraction (0..1) of the fitted tone-vs-level slopes that is applied (0 = off)")
-    parser.add_argument("--cab-smooth", type=float, default=12.0,
+    parser.add_argument("--cab-smooth", type=float, default=24.0,
                         help="Resolution of the final Cab IR match in fractions of an octave (24 = 1/24 octave, 6 = 1/6 octave)")
+    parser.add_argument("--floor-cap", type=float, default=0.0,
+                        help="Fraction (0..1) of the capture's floor excess over the record's, per band 1.5-10 kHz, that the cab is lowered by (0 = off)")
+    parser.add_argument("--fizz-ceiling", type=float, default=0.0,
+                        help="Highest level (dB under the 250-1000 Hz body) the capture's 4-6 kHz may have while it is less harmonic than the record's; "
+                             "the cab comes down above 3.5-4.5 kHz by the excess (0 = off, the default; FIZZ_CEILING_DB = the tried value)")
+    parser.add_argument("--drive-restore", type=float, default=3.0,
+                        help="Input gain (dB) added to an amp after the clean-amp training was kept (0 = none)")
+    parser.add_argument("--top-close", type=float, default=TOP_CLOSE_PER_DB,
+                        help="How hard the cab is closed above 5 kHz per dB the capture is more hash-like than the record there (0 = off)")
+    parser.add_argument("--chord-clarity", type=float, default=0.03,
+                        help="Amp choice: what one dB of chord clarity (CHIR on six test chords) is worth in match loss (0 = off)")
+    parser.add_argument("--fast-notes", type=float, default=0.0,
+                        help="Amp choice: what one unit of fast-note noisiness (chord_meter.meter_fast on the DI's own fast notes) costs in match loss "
+                             "(0 = off, the default: tried at 4 it made the result worse, see CLAR)")
+    parser.add_argument("--cab-low-smooth", type=float, default=0.0,
+                        help="Resolution of the final Cab IR match below 300 Hz in fractions of an octave (3 = 1/3 octave; 0 = as --cab-smooth)")
     parser.add_argument("--hf-time", type=float, default=0.5,
                         help="Fraction (0..1) of the fitted time movement of the highs above 5 kHz that is applied (0 = off)")
-    parser.add_argument("--air-pull", type=float, default=0.80,
+    parser.add_argument("--air-pull", type=float, default=0.0,
                         help="With --air restored: how far (0..1) the top end above 5 kHz is pulled back from the restored "
                              "estimate toward the separated guitar as heard; at most 4 dB.  0 = fully restored.")
     parser.add_argument("--air-pull-max", type=float, default=40.0, help="Largest pull-back in dB when --air-pull < 1")
@@ -1062,10 +1433,28 @@ def main():
     parser.add_argument("--top-end", choices=["base", "d1", "d2", "d2p"], default="d2p",
                         help="Rule above observable_hz when the trust mask is on")
     args = parser.parse_args()
+    USER_AMP_DIRS.extend(d for d in args.user_amps if os.path.isdir(d))
+    VARIANT.update({"bank": args.bank, "fizz_w": float(args.fizz_aware), "finetune": int(args.finetune),
+                    "real_cab": bool(args.real_cab), "fizz_retry": bool(args.fizz_retry), "ft_tex": float(args.ft_texture),
+                    "ft_reg": float(args.ft_reg), "ft_lr": float(args.ft_lr), "ft_anchor": float(args.ft_anchor),
+                    "clean_w": float(args.clean), "clean_amp": int(args.clean_amp), "clean_amp_w": float(args.clean_amp_weight),
+                    "clean_amp_s": float(args.clean_amp_seconds)})
 
     root_dir = args.root or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     torch.set_num_threads(max(1, os.cpu_count() or 4))
 
+    src_meta = None
+    if args.di_wav.lower().endswith(".tubsource"):
+        # RETRAIN: the DI, the part of the song and its separated guitar come out of a kept source file
+        src_meta = open_capture_source(args.di_wav)
+        args.di_wav, args.target_wav = src_meta["di"], src_meta["song"]
+        args.mode = "mix" if src_meta.get("isFullMix", True) else "isolated"
+        args.stem_cache = src_meta.get("stem") or args.stem_cache
+        args.target_start = args.target_end = None
+        args.source_name = args.source_name or src_meta.get("sourceName")
+        print(f"[Source] retraining from a kept source (captured with engine {src_meta.get('engineVersion', '?')})", flush=True)
+    if not args.target_wav:
+        raise SystemExit("A song (or a .tubsource file in place of the DI) is needed")
     emit_progress(4, "Loading DI & Target audio...")
     di_raw, sr = load_any_audio(args.di_wav)
     tgt_raw, sr_t = load_any_audio(args.target_wav)
@@ -1110,9 +1499,17 @@ def main():
         emit_progress(20, "Target detected as isolated amp track...")
         tgt = tgt_raw[:n, 0] if (tgt_raw.ndim == 2 and np.mean(tgt_raw[:n, 0] ** 2) >= np.mean(tgt_raw[:n, 1] ** 2)) else (tgt_raw[:n, 1] if tgt_raw.ndim == 2 else tgt_raw[:n])
 
+    if args.save_source and src_meta is None:
+        try:
+            save_capture_source(args.save_source, di, tgt_raw[:n], stem[:n] if is_full_mix else None, sr,
+                                {"isFullMix": bool(is_full_mix), "songName": os.path.basename(args.target_wav), "startSec": float(crop_s0) / sr,
+                                 "seconds": float(n) / sr, "sourceName": args.source_name})
+        except Exception as e:                            # the capture itself must not fail over this
+            print(f"[Source] not saved: {e}", flush=True)
     TRUST["mode"], TRUST["top"], TRUST["tt"] = "off", args.top_end, None
     TRUST["air"] = args.air
     TRUST["cab_frac"] = float(args.cab_smooth)
+    TRUST["cab_low_frac"] = float(args.cab_low_smooth)       # 0 = decided below, once it is known whether the DI follows the record
     TRUST["air_pull"] = float(np.clip(args.air_pull, 0.0, 1.0))
     TRUST["air_pull_max"] = float(args.air_pull_max)
     TRUST["stem"] = tgt
@@ -1154,11 +1551,27 @@ def main():
     di_gated = apply_fast_gate(di, sr, thresh_db=args.gate_db) if args.gate_db > -150.0 else di.astype(np.float32)
     tgt_act = extract_active(tgt, sr, -38.0)
     tgt_fp = fingerprint(tgt, sr)
+    if VARIANT["fizz_w"] > 0.0 or VARIANT["finetune"] > 0 or VARIANT["fizz_retry"]:
+        ref = SEL["stem_full"] if SEL["mode"] == "aligned" else tgt
+        VARIANT["h_tgt"] = fizz_target(np.asarray(ref, dtype=np.float64), sr)
+        print("[Fizz] record's harmonicity estimate (1.25-2.5k / 2.5-5k / 5-10k, dB above noise): "
+              + " / ".join(f"{v:.2f}" for v in VARIANT["h_tgt"]), flush=True)
     print("\nTarget Guitar Fingerprint:", {k: round(v, 2) for k, v in tgt_fp.items()}, flush=True)
 
     di_search = di_gated[SEL["start"]:SEL["start"] + int(14 * sr)] if SEL["mode"] == "aligned" else di_gated[:min(len(di_gated), int(14 * sr))]
     di_act_rms = float(np.sqrt(np.mean(extract_active(di_gated, sr, -50.0) ** 2))) + 1e-8
     base_gain_db = float(20.0 * math.log10(0.08 / di_act_rms))
+
+    if args.chord_clarity > 0.0:
+        import chord_meter as cmeter
+        CLAR["w"] = float(args.chord_clarity)
+        CLAR["x"], CLAR["marks"] = cmeter.meter_battery(di_act_rms, sr)
+    if args.fast_notes > 0.0:
+        import chord_meter as cmeter
+        CLAR["fx"], CLAR["fmarks"] = cmeter.fast_excerpts(di, sr)
+        CLAR["fw"] = float(args.fast_notes) if CLAR["fx"] is not None else 0.0
+        print(f"[Clarity] fast notes in the DI: {len(CLAR['fmarks']) if CLAR['fmarks'] else 0} used for the amp choice"
+              + ("" if CLAR["fx"] is not None else " (too few: not part of the choice)"), flush=True)
 
     # Smart gain tier filter so we audit all relevant real .nam studio amps quickly!
     all_amps = load_v6_amp_bank(root_dir)
@@ -1169,6 +1582,7 @@ def main():
     else:
         tiers = ["user", "metal", "rock"]
 
+    tiers = tiers + ["extra"]
     bank = [a for a in all_amps if a["category"] in tiers] or all_amps
     if SEL["mode"] == "aligned":
         bank = all_amps                      # no tier gate: a clean or blues amp must never be locked out
@@ -1186,7 +1600,7 @@ def main():
 
     # Level-playing-field Stage 1: use moderate pre-articulation for high-gain targets (0 for clean/blues)
     s1_hpf = 140.0 if "metal" in tiers else 60.0
-    s1_atk = 0.8 if "metal" in tiers else 0.0
+    s1_atk = 0.0                                    # no pick-attack boost before the amp (see pre_grid)
     s1_tht = 0.5 if "metal" in tiers else 0.0
     s1_drives = (4.0,)
     if SEL["mode"] == "aligned":
@@ -1206,7 +1620,8 @@ def main():
                 ir, eq_dev = solve_cab_ir(raw_amp, raw_act, tgt_s1, sr)
                 wet = fftconvolve(raw_amp, ir, mode='full')[:len(di_s1)].astype(np.float32)
                 fp = sel_fingerprint(wet, sr)
-                loss = sel_loss(wet, fp, tgt_fp, eq_dev, sr)
+                loss = sel_loss(wet, fp, tgt_fp, eq_dev, sr) + fizz_penalty(wet, sr)
+                loss += clarity_bonus(amp_info["path"], sr, ir, input_gain_db=in_db, pre_hpf_hz=s1_hpf, pre_attack_boost=s1_atk, pre_sustain_tight=s1_tht)
                 if best_s1 is None or loss < best_s1[0]:
                     best_s1 = (loss, amp_info, fp, eq_dev)
             s1_results.append(best_s1)
@@ -1227,6 +1642,10 @@ def main():
     emit_progress(64, "Stage 2A: Matching optimal input drive across Top 5 amps...")
     s2a_candidates = []
     drive_trims = (-12.0, -8.0, -4.0, 0.0, +4.0, +8.0) if SEL["mode"] == "aligned" else (-3.0, +1.5, +5.5, +9.0)
+    clean = VARIANT["clean_w"] > 0.0 or bool(os.environ.get("TF_HASH_AUDIT"))
+    if clean:
+        hash_prepare(di_search, sr)
+        drive_trims = (-30.0, -24.0, -18.0) + drive_trims if SEL["mode"] == "aligned" else (-21.0, -15.0, -9.0) + drive_trims
     t_idx = 0
     for _, amp_info, _, _ in top5:
         best_for_amp = None
@@ -1241,7 +1660,13 @@ def main():
             ir, eq_dev = solve_cab_ir(raw_amp, raw_act, tgt_s1, sr)
             wet = fftconvolve(raw_amp, ir, mode='full')[:len(di_search)].astype(np.float32)
             fp = sel_fingerprint(wet, sr)
-            loss = sel_loss(wet, fp, tgt_fp, eq_dev, sr)
+            loss = sel_loss(wet, fp, tgt_fp, eq_dev, sr) + fizz_penalty(wet, sr)
+            loss += clarity_bonus(amp_info["path"], sr, ir, tag=f"{amp_info['name']} drive {trim_db:+.0f} dB, match loss {loss:.2f}",
+                                  input_gain_db=in_db, pre_hpf_hz=s1_hpf, pre_attack_boost=s1_atk, pre_sustain_tight=s1_tht)
+            if clean:
+                h = hash_db(amp_info["path"], sr, ir, input_gain_db=in_db, pre_hpf_hz=s1_hpf, pre_attack_boost=s1_atk, pre_sustain_tight=s1_tht)
+                print(f"[Clean] {amp_info['name']:34s} drive {trim_db:+5.0f} dB: match loss {loss:.2f}, hash {h:+.1f} dB", flush=True)
+                loss += clean_cost(h)
             if best_for_amp is None or loss < best_for_amp[0]:
                 best_for_amp = (loss, amp_info, in_db, fp, eq_dev)
         s2a_candidates.append(best_for_amp)
@@ -1256,14 +1681,16 @@ def main():
     best_loss = 1e9
     best_cfg = None
     # (pre_hpf_hz, pre_mid_db, pre_attack_boost, pre_sustain_tight)
+    # No pick-attack boost before the amp (third value 0 in every row; it used to run from 0.4 to 1.8): by ear on
+    # 2026-12-02 it turns the fast muted notes of a riff into a whoosh instead of a dit.
     pre_grid = [
         (40.0,  0.0, 0.0, 0.0),   # Pure/warm/fuzzy (no pre-tightening)
-        (110.0, 0.0, 0.4, 0.3),   # Subtle tightness
-        (150.0, 2.5, 0.8, 0.5),   # Balanced modern rock/metal articulation
-        (170.0, 3.5, 1.2, 0.7),   # High articulation & chord separation
-        (195.0, 4.5, 1.6, 0.85),  # Maximum razor-sharp 16th-note separation!
-        (140.0, 5.0, 1.4, 0.65),  # Strong TS9 mid-focus + pick attack
-        (210.0, 2.0, 1.8, 0.90),  # Djent / ultra-tight palm-mute clarity
+        (110.0,  0.0, 0.0, 0.3),   # Subtle tightness
+        (150.0,  2.5, 0.0, 0.5),   # Balanced modern rock/metal articulation
+        (170.0,  3.5, 0.0, 0.7),   # High articulation & chord separation
+        (195.0,  4.5, 0.0, 0.85),  # Maximum razor-sharp 16th-note separation!
+        (140.0,  5.0, 0.0, 0.65),  # Strong TS9 mid-focus + pick attack
+        (210.0,  2.0, 0.0, 0.90),  # Djent / ultra-tight palm-mute clarity
     ]
     p_idx = 0
     for _, amp_info, opt_in_db, _, _ in top2:
@@ -1281,12 +1708,23 @@ def main():
                 ir, eq_dev = solve_cab_ir(raw_amp, raw_act, tgt_s1, sr)
                 wet = fftconvolve(raw_amp, ir, mode='full')[:len(di_search)].astype(np.float32)
                 fp = sel_fingerprint(wet, sr)
-                loss = sel_loss(wet, fp, tgt_fp, eq_dev, sr)
+                loss = sel_loss(wet, fp, tgt_fp, eq_dev, sr) + fizz_penalty(wet, sr)
+                loss += clarity_bonus(amp_info["path"], sr, ir, input_gain_db=cand_in, pre_hpf_hz=hpf_hz, pre_mid_db=mid_db, pre_mid_hz=1100.0,
+                                      pre_attack_boost=att_b, pre_sustain_tight=sus_t)
+                if clean:
+                    h = hash_db(amp_info["path"], sr, ir, input_gain_db=cand_in, pre_hpf_hz=hpf_hz, pre_mid_db=mid_db, pre_mid_hz=1100.0,
+                                pre_attack_boost=att_b, pre_sustain_tight=sus_t)
+                    print(f"[Clean] {amp_info['name']:34s} in {cand_in:+5.1f} dB, HPF {hpf_hz:.0f}, mid {mid_db:+.1f}, atk {att_b:.1f}: "
+                          f"match loss {loss:.2f}, hash {h:+.1f} dB", flush=True)
+                    loss += clean_cost(h)
                 if loss < best_loss:
                     best_loss = loss
                     best_cfg = (amp_info, cand_in, hpf_hz, mid_db, att_b, sus_t, fp, eq_dev)
 
     win_amp, win_in_db, win_hpf_hz, win_mid_db, win_att_b, win_sus_t, _, _ = best_cfg
+    win_kw = dict(input_gain_db=win_in_db, pre_hpf_hz=win_hpf_hz, pre_mid_db=win_mid_db, pre_mid_hz=1100.0,
+                  pre_attack_boost=win_att_b, pre_sustain_tight=win_sus_t)
+
     if SEL["mode"] == "aligned":
         s2 = sorted(s2a_candidates, key=lambda x: x[0])
         print("[Selector] Stage 2A (whole take, best drive per amp): " + " | ".join(
@@ -1296,14 +1734,201 @@ def main():
                   f"(terms used: {sorted(SEL_TERMS)})", flush=True)
     print(f"\n>>> 4-STAGE WINNER: {win_amp['name']} (in={win_in_db:+.1f}dB, HPF={win_hpf_hz:.0f}Hz, Mid={win_mid_db:+.1f}dB, Atk={win_att_b:.1f}, Tight={win_sus_t:.2f}, loss={best_loss:.2f}) <<<", flush=True)
 
+    ft_info = None
+    ft_steps = VARIANT["finetune"]
+    if VARIANT["fizz_retry"] and VARIANT["h_tgt"] is not None:
+        # artifact check: how much more hash than the record does the chosen amp make?  Fine-tune only if needed.
+        import fizz_meter as fm
+        chk = run_nam_audio(win_amp["path"], di_search, sr, **win_kw)
+        h = fm.harmonicity(chk, sr); hv = (h["1.25-2.5k"], h["2.5-5k"], h["5-10k"])
+        short = max(t_ - v for v, t_ in zip(hv, VARIANT["h_tgt"]))
+        print(f"[Fizz check] capture {' / '.join(f'{v:.2f}' for v in hv)} vs record {' / '.join(f'{v:.2f}' for v in VARIANT['h_tgt'])}"
+              f" -> {'fizzier than the record by %.2f dB: fine-tuning' % short if short > 0.15 else 'OK'}", flush=True)
+        if short > 0.15:
+            ft_steps = max(ft_steps, int(min(480, 160 + 400 * short)))
+    if ft_steps > 0 and SEL["mode"] == "aligned":
+        import amp_finetune as aft
+        emit_progress(91, f"Fine-tuning {win_amp['name']} toward the record ({ft_steps} steps)...")
+        with open(win_amp["path"], "r", encoding="utf-8") as f_nam:
+            nj = json.load(f_nam)
+        nsr = int(nj.get("sample_rate") or 48000)
+        pre_raw = run_nam_audio(win_amp["path"], di_gated, sr, **win_kw)
+        prov_ir, _ = solve_cab_ir(pre_raw, extract_active(pre_raw, sr, -42.0), tgt_act, sr)
+        # the amp's input exactly as run_nam_audio builds it, at the model's rate
+        x = di_gated
+        if win_att_b > 0.01 or win_sus_t > 0.01:
+            x = apply_pre_articulation(x, sr, win_att_b, win_sus_t)
+        if win_hpf_hz > 25.0:
+            x = apply_hpf_biquad(x, sr, win_hpf_hz)
+        if abs(win_mid_db) > 0.1:
+            x = apply_peak_biquad(x, sr, 1100.0, win_mid_db, q=1.0)
+        g = math.gcd(sr, nsr)
+        to_m = lambda v: resample_poly(np.asarray(v, dtype=np.float64), nsr // g, sr // g).astype(np.float32)
+        x_m = to_m(x) * np.float32(10.0 ** (win_in_db / 20.0))
+        stem_m = to_m(SEL["stem_full"][:len(di_gated)])
+        w_s = np.repeat(np.asarray(SEL["w_full"], dtype=np.float32), 256)[:len(di_gated)]
+        w_m = to_m(np.pad(w_s, (0, max(0, len(di_gated) - len(w_s)))))
+        cab_m = to_m(prov_ir)[:2048]
+        nj2, ft_info = aft.finetune(nj, x_m, stem_m, w_m, cab_m, steps=ft_steps, log=lambda m: print(m, flush=True),
+                                    device=nam_device(), tex_bias=SEP_BIAS, tex_w=VARIANT["ft_tex"],
+                                    reg=VARIANT["ft_reg"], lr_=VARIANT["ft_lr"], anchor_w=VARIANT["ft_anchor"])
+        if not ft_info.get("skipped"):
+            ft_dir = os.path.join(root_dir, "Models", ".finetuned"); os.makedirs(ft_dir, exist_ok=True)
+            ft_path = os.path.join(ft_dir, hashlib.sha256((win_amp["path"] + str(time.time())).encode()).hexdigest()[:12] + ".nam")
+            with open(ft_path, "w", encoding="utf-8") as f_ft:
+                json.dump(nj2, f_ft)
+            win_amp = dict(win_amp, path=ft_path, name=win_amp["name"] + " (fine-tuned)")
+            print(f"[Fine-tune] mel {ft_info['mel_before']:.2f} -> {ft_info['mel_after']:.2f} dB, texture {ft_info['tex_before']:.2f} -> "
+                  f"{ft_info['tex_after']:.2f} dB in {ft_info['seconds']:.0f} s", flush=True)
+    elif ft_steps > 0:
+        print("[Fine-tune] skipped: the DI does not play the same notes as the record (free play)", flush=True)
+
+    # CLEAN AMP: the chosen amp network is taught to ignore noise on its input (Tools/amp_clean.py), on this player's
+    # DI, in rounds of rising strength.  After every round it is measured with a hiss it was not trained on; a round
+    # is kept only while the amp lets clearly less through AND is still the amp it was (tone of loud and of dying
+    # notes).  The cab is solved after this, so it is matched to the amp as it will be played.
+    clean_info = None
+    try:
+        import amp_clean as acl
+    except Exception as e:                                # an engine folder without the training files: capture as before
+        acl = None
+        if VARIANT["clean_amp"] > 0:
+            print(f"[Clean amp] not available ({e}); the amp is used as it is", flush=True)
+    if VARIANT["clean_amp"] > 0 and acl is not None:
+        emit_progress(91, f"Teaching {win_amp['name']} to ignore noise on your DI...")
+        with open(win_amp["path"], "r", encoding="utf-8") as f_nam:
+            nj = json.load(f_nam)
+        pre_raw = run_nam_audio(win_amp["path"], di_gated, sr, **win_kw)
+        prov_ir, _ = solve_cab_ir(pre_raw, extract_active(pre_raw, sr, -42.0), tgt_act, sr)
+        ft_dir = os.path.join(root_dir, "Models", ".finetuned"); os.makedirs(ft_dir, exist_ok=True)
+        tag = hashlib.sha256((win_amp["path"] + "clean" + str(time.time())).encode()).hexdigest()[:12]
+        n_rounds = len(CLEAN_ROUNDS); per = max(200, int(VARIANT["clean_amp"]) // n_rounds)
+        cur, best, kept, t_c = None, None, 0, time.time()
+        for r, w in enumerate(CLEAN_ROUNDS, 1):
+            emit_progress(91, f"Teaching {win_amp['name']} to ignore noise: round {r} of {n_rounds}"
+                          + (f" (noise under the notes {best[1]['hashAfterDb'] - best[1]['hashBeforeDb']:+.0f} dB so far)" if best else "") + "...")
+            try:
+                nj2, info = acl.clean_amp(nj, di, sr, win_in_db, win_hpf_hz, win_mid_db, win_att_b, win_sus_t, prov_ir, steps=per,
+                                          sens_w=w * VARIANT["clean_amp_w"], init_json=cur, seed=r,
+                                          max_seconds=VARIANT["clean_amp_s"] / n_rounds,
+                                          log=lambda m: print(m, flush=True), device=nam_device())
+            except Exception as e:
+                print(f"[Clean amp] round {r} failed: {e}", flush=True)
+                break
+            if info.get("skipped"):
+                break
+            c_path = os.path.join(ft_dir, f"{tag}_r{r}.nam")
+            with open(c_path, "w", encoding="utf-8") as f_c:
+                json.dump(nj2, f_c)
+            chk = acl.check(win_amp["path"], c_path, di, sr, prov_ir, win_kw)
+            same_amp = (chk["toneErrorDb"] < CLEAN_LIMITS["error"] and chk["toneShiftDb"] < CLEAN_LIMITS["shift"]
+                        and chk["dyingShiftDb"] < CLEAN_LIMITS["dying_shift"] and abs(chk["dyingLevelDb"]) < CLEAN_LIMITS["dying_level"]
+                        and abs(chk["softLevelDb"]) < CLEAN_LIMITS["soft_level"] and chk["softShiftDb"] < CLEAN_LIMITS["soft_shift"]
+                        and chk["thdBeforeDb"] - chk["thdAfterDb"] < CLEAN_LIMITS["thd_drop"])
+            # one figure for "cleaner": noise under loud notes, dying notes and sustained chords, and the output on noise alone
+            chk["cleanerDb"] = float(np.mean([chk["hashBeforeDb"] - chk["hashAfterDb"], chk["hashDyingBeforeDb"] - chk["hashDyingAfterDb"],
+                                              chk["hashSustainBeforeDb"] - chk["hashSustainAfterDb"],
+                                              min(30.0, chk["gapLoudNoiseBeforeDb"] - chk["gapLoudNoiseAfterDb"]),
+                                              2.0 * (chk["chordClarityAfterDb"] - chk["chordClarityBeforeDb"])]))
+            better = chk["cleanerDb"] > (best[1]["cleanerDb"] + 0.7 if best else 2.0)
+            print(f"[Clean amp] round {r}: noise under loud notes {chk['hashBeforeDb']:+.1f} -> {chk['hashAfterDb']:+.1f} dB, "
+                  f"dying notes {chk['hashDyingBeforeDb']:+.1f} -> {chk['hashDyingAfterDb']:+.1f}, sustained chords "
+                  f"{chk['hashSustainBeforeDb']:+.1f} -> {chk['hashSustainAfterDb']:+.1f}; output on hiss alone "
+                  f"{chk['gapNoiseBeforeDb']:+.1f} -> {chk['gapNoiseAfterDb']:+.1f} dB (hiss 20 dB louder: {chk['gapLoudNoiseBeforeDb']:+.1f} -> "
+                  f"{chk['gapLoudNoiseAfterDb']:+.1f}) | same amp? difference {chk['toneErrorDb']:.1f} dB, tone shift loud {chk['toneShiftDb']:.2f} / "
+                  f"dying {chk['dyingShiftDb']:.2f} / soft playing {chk['softShiftDb']:.2f} dB rms, level of dying notes {chk['dyingLevelDb']:+.1f} / "
+                  f"soft playing {chk['softLevelDb']:+.1f} dB; chord clarity {chk['chordClarityBeforeDb']:.1f} -> {chk['chordClarityAfterDb']:.1f} dB, "
+                  f"single-note THD {chk['thdBeforeDb']:.1f} -> {chk['thdAfterDb']:.1f} dB -> "
+                  f"{'kept' if same_amp and better else ('no longer the same amp: stop' if not same_amp else 'no further gain: stop')}", flush=True)
+            if not (same_amp and better):
+                os.remove(c_path)
+                break
+            if best:
+                os.remove(best[0])
+            best, cur, kept = (c_path, chk), nj2, kept + 1
+        if best:
+            clean_info = dict(best[1], kept=True, rounds=kept, seconds=time.time() - t_c)
+            win_amp = dict(win_amp, path=best[0])
+            if args.drive_restore != 0.0:
+                # The training makes the amp respond less to what is small (noise) and trades a little distortion for
+                # chord clarity; played, that reads as slightly under-driven.  A fixed amount of input gain gives the
+                # drive back (by ear, 2026-12-02: +3 dB; +6 and +10 were not preferred).  A sine's THD cannot set this:
+                # it does not rise with drive on a saturated amp.  The cab is solved after this, so the tone is matched.
+                win_in_db += float(args.drive_restore); win_kw["input_gain_db"] = win_in_db
+                clean_info["driveRestoreDb"] = float(args.drive_restore)
+                print(f"[Clean amp] drive restored: {args.drive_restore:+.1f} dB into the trained amp", flush=True)
+            print(f"[Clean amp] done in {time.time() - t_c:.0f} s: noise under loud notes {best[1]['hashBeforeDb']:+.1f} -> "
+                  f"{best[1]['hashAfterDb']:+.1f} dB, under dying notes {best[1]['hashDyingBeforeDb']:+.1f} -> {best[1]['hashDyingAfterDb']:+.1f} dB", flush=True)
+        else:
+            clean_info = {"kept": False}
+            print("[Clean amp] no round passed the check: the original amp is used", flush=True)
+
+    # GATE: as gentle as this amp allows.  The Smart Gate counts anything a set range under what was just played as
+    # noise.  A rig that turns the end of a chord into full-level hash needs a short range (24 dB); an amp that is
+    # quiet by itself after a chord needs none of that, and a long range leaves the dying notes alone.  Measured on
+    # this DI: the level 80-140 ms after a chord is muted, through the amp as it will be played, no gate.
+    gate_range, amp_tail = 0.0, None
+    try:
+        amp_tail = chord_tail_db(di, run_nam_audio(win_amp["path"], di, sr, **win_kw), sr)
+        if amp_tail is not None:
+            gate_range = float(np.clip(24.0 + 30.0 * (-2.0 - amp_tail) / 14.0, 24.0, 54.0))
+            print(f"[Gate] chord endings through this amp, no gate: {amp_tail:+.1f} dB after 0.1 s -> Smart Gate range {gate_range:.0f} dB", flush=True)
+        else:
+            print("[Gate] no chord endings in this DI: the Smart Gate keeps its standard range", flush=True)
+    except Exception as e:
+        print(f"[Gate] range not set: {e}", flush=True)
+
     # Full render through Stage 1 (Pre-Articulation) -> Stage 2 (Real NAM) -> Stage 3 (2048-tap Cab IR)
     emit_progress(92, "Solving clean 2048-tap Tone-Match Cab IR...")
-    raw_full = run_nam_audio(win_amp["path"], di_gated, sr, input_gain_db=win_in_db,
-                             pre_hpf_hz=win_hpf_hz, pre_mid_db=win_mid_db, pre_mid_hz=1100.0,
-                             pre_attack_boost=win_att_b, pre_sustain_tight=win_sus_t)
+    if args.cab_low_smooth <= 0.0 and SEL["mode"] != "aligned":
+        # The DI does not play the record's notes: below 300 Hz a fine match would write the difference between the two
+        # sets of notes into the cab (measured: peaks and notches up to 30 dB, 34 ms of ringing, the weakest note of a
+        # chord 6 dB lower).  1/3 octave there; a DI that follows the record keeps the fine match.
+        TRUST["cab_low_frac"] = 3.0
+        print("[Cab] the DI does not follow the record: the cab is matched no finer than 1/3 octave below 300 Hz", flush=True)
+    raw_full = run_nam_audio(win_amp["path"], di_gated, sr, **win_kw)
     raw_full_act = extract_active(raw_full, sr, -42.0)
     final_ir, _ = solve_cab_ir(raw_full, raw_full_act, tgt_act, sr, final=True)
+    real_cab_name = ""
+    if VARIANT["real_cab"]:
+        import real_cab as rcab
+        final_ir, real_cab_name = rcab.rebuild(final_ir, sr, root_dir)
+        print(f"[Real cab] matched cab rebuilt on '{real_cab_name}' + a gentle correction below 5 kHz", flush=True)
     wet_full = fftconvolve(raw_full, final_ir, mode='full')[:len(di)].astype(np.float32)
+    top_close = 0.0
+    if args.top_close > 0.0:
+        try:
+            top_close, h_c, h_r = top_close_db(wet_full, tgt, sr, args.top_close)
+            print(f"[Top close] 5-10 kHz: the record's guitar is {h_r:.2f} dB above noise, the capture {h_c:.2f} -> cab closed by {top_close:.1f} dB above 6 kHz", flush=True)
+            if top_close > 0.25:
+                final_ir = close_top(final_ir, top_close, sr)
+                wet_full = fftconvolve(raw_full, final_ir, mode='full')[:len(di)].astype(np.float32)
+        except Exception as e:
+            print(f"[Top close] skipped: {e}", flush=True)
+    fizz_close = 0.0
+    if args.fizz_ceiling < 0.0:
+        try:
+            fizz_close, f_lvl, h_c, h_r = fizz_close_db(wet_full, tgt, sr, args.fizz_ceiling)
+            print(f"[Fizz close] 2.5-5 kHz: the record's guitar is {h_r:.2f} dB above noise, the capture {h_c:.2f}; the capture's 4-6 kHz sits "
+                  f"{f_lvl:.1f} dB under its body (ceiling {args.fizz_ceiling:.1f}) -> cab lowered by {fizz_close:.1f} dB above 4.5 kHz", flush=True)
+            if fizz_close > 0.25:
+                final_ir = close_top(final_ir, fizz_close, sr, 3500.0, 4500.0)
+                wet_full = fftconvolve(raw_full, final_ir, mode='full')[:len(di)].astype(np.float32)
+        except Exception as e:
+            print(f"[Fizz close] skipped: {e}", flush=True)
+    # FLOOR CAP (--floor-cap, a fraction): nothing added anywhere.  Where the capture's noise-like floor is above the
+    # record's, the cab comes down by that much; its notes come down with it (one cab cannot tell them apart).
+    floor_cap_db = 0.0
+    if args.floor_cap > 0.0:
+        try:
+            fc_b, exc, _, _ = floor_excess(wet_full, tgt, sr)
+            cut = [-args.floor_cap * e for e in exc]; floor_cap_db = float(max(exc)) * args.floor_cap
+            print("[Floor cap] floor above the record's per band 1.5-10 kHz: " + " ".join(f"{e:.1f}" for e in exc) + " dB -> cab lowered by that", flush=True)
+            if floor_cap_db > 0.2:
+                final_ir = shape_cab(final_ir, [1100.0] + fc_b, [0.0] + cut, sr)
+                wet_full = fftconvolve(raw_full, final_ir, mode='full')[:len(di)].astype(np.float32)
+        except Exception as e:
+            print(f"[Floor cap] skipped: {e}", flush=True)
 
     wet_act = extract_active(wet_full, sr, -42.0)
     rms_w = float(np.sqrt(np.mean(wet_act ** 2))) + 1e-8
@@ -1343,7 +1968,10 @@ def main():
                 tl_klo, tl_khi = tlv.trims(wet_v2, sr, tl_lo, tl_hi, v=v_tl)
                 wet_v2 = tlv.apply(wet_v2, sr, tl_lo, tl_hi, v=v_tl, k_lo=tl_klo, k_hi=tl_khi)
                 print(f"[Tone-vs-level] applied x{args.tone_level:g}: a_lo {tl_lo:+.3f}, a_hi {tl_hi:+.3f} dB/dB around {tl_med:.1f} dB (k_lo {tl_klo:.3f}, k_hi {tl_khi:.3f})", flush=True)
-        wet_polished, polish_weights = train_and_apply_perceptual_polish(di_gated, wet_v2, tgt, sr, steps=0, bypass=True)
+        # --polish v2 / off: the 4-band network of v1 is not used at all; only the static de-fizz choice runs
+        emit_progress(93, "Checking the top end against the record...")
+        wet_polished, df_hz = choose_defizz(wet_v2.astype(np.float32).copy(), tgt, sr)
+        polish_weights = {"outputTrim": 1.0, "deFizzLpfHz": float(df_hz)}
     pk = float(np.max(np.abs(wet_polished)))
     if pk > 0.98:
         sc = 0.98 / pk
@@ -1356,8 +1984,12 @@ def main():
     f, Pt = welch(tgt_act, fs=sr, nperseg=4096)
     _, Pp = welch(wet_act_final, fs=sr, nperseg=4096)
     dt, dp = 10.0 * np.log10(Pt + 1e-12), 10.0 * np.log10(Pp + 1e-12)
-    m2 = (f >= 80.0) & (f <= 7500.0)
-    mae = float(np.mean(np.abs((dp[m2] - dp[m2].mean()) - (dt[m2] - dt[m2].mean()))))
+    # THE MATCH.  From 80 Hz to MATCH_TOP_HZ every difference counts.  Above it, to MATCH_ADDED_TOP_HZ, only what the
+    # capture has MORE than the record counts: there the engine lowers the top on purpose (fizz and top close), a cut
+    # takes nothing wrong into the sound, an addition does.  Level reference: the range below MATCH_TOP_HZ.
+    m2 = (f >= 80.0) & (f <= MATCH_TOP_HZ); m3 = (f > MATCH_TOP_HZ) & (f <= MATCH_ADDED_TOP_HZ)
+    d_all = (dp - dp[m2].mean()) - (dt - dt[m2].mean())
+    mae = float((np.sum(np.abs(d_all[m2])) + np.sum(np.maximum(d_all[m3], 0.0))) / (np.sum(m2) + np.sum(m3)))
     match_score = float(np.clip(100.0 * math.exp(-mae / 12.0), 0.0, 99.9))
 
     print("\n=== v6 + STAGE 3 NEURAL PERCEPTUAL POLISH VERIFICATION ===", flush=True)
@@ -1368,6 +2000,24 @@ def main():
         bm = (f >= lo) & (f < hi)
         print(f"  {lo:5d}-{hi:5d} Hz: {np.mean((dp[bm]-off)-dt[bm]):+5.2f} dB", flush=True)
     print(f"  Spectral Match Score: {match_score:.2f}% (MAE = {mae:.2f} dB)", flush=True)
+    top_parts = None
+    try:
+        fc_b, exc, d_notes, d_floor = floor_excess(wet_polished, tgt, sr)
+        top_parts = {"bandHz": fc_b, "notesDb": d_notes, "floorDb": d_floor,
+                     "notesShortDb": float(np.mean([max(0.0, -v) for v in d_notes[:4]])), "floorAddedDb": float(np.mean([max(0.0, v) for v in d_floor[:4]])),
+                     "floorCutDb": float(np.mean([max(0.0, -v) for v in d_floor[:4]]))}
+        print("  Top end against the record, 1.5-10 kHz per band (capture minus record, dB): notes " + " ".join(f"{v:+.1f}" for v in d_notes)
+              + " | floor " + " ".join(f"{v:+.1f}" for v in d_floor), flush=True)
+        print(f"  1.5-6 kHz: notes short by {top_parts['notesShortDb']:.1f} dB, floor ADDED {top_parts['floorAddedDb']:.1f} dB, floor cut {top_parts['floorCutDb']:.1f} dB", flush=True)
+    except Exception as e:
+        print(f"  Top end parts not measured: {e}", flush=True)
+    fizz_report = None
+    if VARIANT["h_tgt"] is not None:
+        import fizz_meter as fm
+        h = fm.harmonicity(wet_polished, sr); hv = [h["1.25-2.5k"], h["2.5-5k"], h["5-10k"]]
+        fizz_report = {"capture": hv, "record": list(VARIANT["h_tgt"])}
+        print("  Fizz (harmonicity, dB above noise; higher = cleaner): capture " + " / ".join(f"{v:.2f}" for v in hv)
+              + " | record " + " / ".join(f"{v:.2f}" for v in VARIANT["h_tgt"]), flush=True)
 
     with open(win_amp["path"], "r", encoding="utf-8") as f_nam:
         nam_data = json.load(f_nam)
@@ -1384,7 +2034,16 @@ def main():
         "selectorWindowStartSec": float(SEL["start"] / sr),
         "topEndRule": TRUST["top"] if TRUST["mode"] != "off" else "base",
         "airMode": args.air,
+        "chordClarityWeight": float(args.chord_clarity),
+        "fastNotesWeight": float(CLAR["fw"]),
+        "topCloseDb": float(top_close),
+        "fizzCloseDb": float(fizz_close),
+        "floorCapDb": float(floor_cap_db),
+        "topParts": top_parts,
         "cabSmoothFraction": float(args.cab_smooth),
+        "engineVersion": ENGINE_VERSION,
+        "captureSource": args.source_name or "",          # the .tubsource this capture can be retrained from (by name)
+        "cabLowSmoothFraction": float(args.cab_low_smooth),
         "airPull": float(args.air_pull) if args.air == "restored" else 1.0,
         "airPullMaxDb": float(args.air_pull_max),
         "observableHz": float(TRUST["tt"].observable_hz) if TRUST["tt"] is not None else 0.0,
@@ -1419,7 +2078,14 @@ def main():
         "namPreAttackBoost": float(win_att_b),
         "namPreSustainTight": float(win_sus_t),
         "namModelName": win_amp["name"],
-        "cabModelName": cab_label,
+        "cabModelName": (f"{real_cab_name} + correction" if real_cab_name else cab_label),
+        "engineVariant": {"bank": VARIANT["bank"], "fizzAware": VARIANT["fizz_w"], "finetuneSteps": int(ft_steps if ft_info else 0),
+                          "realCab": bool(VARIANT["real_cab"]), "fizzRetry": bool(VARIANT["fizz_retry"])},
+        "fineTune": ft_info,
+        "cleanAmp": clean_info,
+        "smartGateRangeDb": gate_range,
+        "ampTailDb": amp_tail,
+        "fizzReport": fizz_report,
         "auditTop3": top3_str,
         "namModel": nam_data,
         "perceptualPolish": polish_weights,
@@ -1439,7 +2105,7 @@ def main():
         sf.write(args.out_wav, np.clip(wet_polished, -0.99, 0.99), sr, subtype="PCM_16")
         print(f"[Saved Preview] {args.out_wav}", flush=True)
 
-    emit_progress(100, f"Captured! {win_amp['name']} + Neural Polish ({match_score:.1f}% match)")
+    emit_progress(100, f"Captured! {win_amp['name']}{' + Neural Polish' if args.polish == 'v1' else ''} ({match_score:.1f}% match)")
 
 
 if __name__ == "__main__":

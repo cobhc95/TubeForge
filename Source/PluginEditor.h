@@ -4,6 +4,11 @@
 #include "PluginProcessor.h"
 #include "gate/SmartGatePanel.h"
 #include "tuner/TunerStrip.h"
+#include "CapturesPanel.h"
+#include "PresetRow.h"
+#include "UpdatesPanel.h"
+#include "ProgramBar.h"
+#include "reverb/ReverbPanel.h"
 
 // The v1.2 window (drop zones, match graph with Match %, active-rig line, knobs) plus the v1.3 additions:
 // play buttons for the DI and the song, a button that removes the DI, and the song strip with one selected part.
@@ -87,12 +92,12 @@ private:
     double grabSec_ = 0.0, grabStart_ = 0.0, grabEnd_ = 0.0;
 };
 
-class TubForgeAudioProcessorEditor : public juce::AudioProcessorEditor,
+class TubForgeMainView : public juce::Component,
                                      private juce::Timer
 {
 public:
-    explicit TubForgeAudioProcessorEditor(TubForgeAudioProcessor&);
-    ~TubForgeAudioProcessorEditor() override;
+    explicit TubForgeMainView(TubForgeAudioProcessor&);
+    ~TubForgeMainView() override;
 
     void paint(juce::Graphics&) override;
     void resized() override;
@@ -104,7 +109,8 @@ private:
                    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>& att);
     void browseForFile(bool isDi);
     void refreshPresetList();
-    void showGateTab(bool gate);
+    enum Tab { kRigTab = 0, kGateTab = 1, kCapturesTab = 2, kReverbTab = 3 };   // numbers kept: saved in projects
+    void showTab(int tab);
 
     TubForgeAudioProcessor& processor_;
 
@@ -128,18 +134,28 @@ private:
     juce::TextButton loadPresetBtn_ { "Load" };
     juce::TextButton loadCabBtn_ { "Load cab IR" };
     juce::ToggleButton cabToggle_ { "Cab IR" };
+    tubforge::PresetRow settingsRow_ { processor_.apvts, tubforge::presetstore::settingsIds(), "Settings", "Settings", true };   // the knobs, for every project
 
     SpectrumDisplayComponent spectrumDisplay_;
 
     // RIG / GATE tabs: the Gate tab shows the Smart Gate panel in place of everything under the header
-    juce::TextButton rigTab_ { "RIG" }, gateTab_ { "GATE" };
+    juce::TextButton rigTab_ { "RIG" }, gateTab_ { "GATE" }, reverbTab_ { "REVERB" }, capturesTab_ { "CAPTURES" };
+    ProgramBar programBar_ { processor_ };          // the whole program, in the header's second row
+    tubforge::reverb::ReverbPanel reverbPanel_ { processor_.apvts, [this] { return processor_.getReverbDisplay(); },
+                                                 [this] { return processor_.isReverbReady(); } };
+    CapturesPanel capturesPanel_;
     tubforge::SmartGatePanel gatePanel_ { processor_.apvts, processor_.getSmartGate() };
-    bool gateShown_ = false;
+    bool gateShown_ = false;                        // true on any tab but Rig (the Rig page is hidden)
 
     // the tuner in the header, on every tab; it listens to the DI before the gate
     tubforge::TunerStrip tuner_ { [this](float* d, int n) { return processor_.readTunerInput(d, n); },
                                   [this] { return processor_.getSampleRate(); }, processor_.apvts.state };
     juce::Label rigLabel_;                          // amp and cab, right of the status; the full line is its tooltip
+    // update check: "Updates" next to the version, orange "Update x.y.z" when a newer release is out (see UpdateCheck.h)
+    juce::TextButton updatesBtn_ { "Updates" };
+    tubforge::updates::Fetch updateFetch_;
+    bool updateFetchWasRunning_ = true;
+    void refreshUpdatesButton();
     juce::TooltipWindow tooltipWindow_ { this, 700 };
 
     juce::Slider inputKnob_, gateKnob_, gainKnob_, tightKnob_, bassKnob_, midKnob_, trebleKnob_, presenceKnob_, outputKnob_;
@@ -157,6 +173,23 @@ private:
     float inMeterDb_ = -60.0f;
     float outMeterDb_ = -60.0f;
     double lastSongSec_ = -1.0, lastDiSec_ = -1.0;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TubForgeMainView)
+};
+
+// The plugin window: the view above, drawn at any size. The view keeps its own layout (kViewW x kViewH) and is
+// scaled as a whole, so everything grows and shrinks together and stays sharp. Drag the window's edge or the corner;
+// the size is kept with the project.
+class TubForgeAudioProcessorEditor : public juce::AudioProcessorEditor
+{
+public:
+    static constexpr int kViewW = 880, kViewH = 728;
+    explicit TubForgeAudioProcessorEditor(TubForgeAudioProcessor&);
+    void resized() override;
+
+private:
+    TubForgeAudioProcessor& processor_;
+    TubForgeMainView view_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TubForgeAudioProcessorEditor)
 };

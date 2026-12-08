@@ -1,20 +1,36 @@
-# build products
+# build products, environments, caches
 build/
-build-release/
-dist/
-# Python environments and caches
 .venv*/
 __pycache__/
 *.pyc
-# engine downloads and user data
-python/
-Models/NAM_models/
-Models/separator/
-Models/User_NAMs/
-Models/User_Cabs/
-Models/.stem_cache/
-third_party/
-# audio
+# audio and large generated data (kept on disk, not in history)
 *.wav
 *.flac
 *.mp3
+*.mogg
+*.f32
+*.onnx
+bench/out/
+bench/data/
+Models/.stem_cache/
+Models/.finetuned/
+bench/listen/
+Models/NAM_models/
+Models/Cabs/
+checkpoints/*/plugin/
+# the room's live chat log
+collab/chat.jsonl
+collab/*.lock
+collab/presence.json
+# local copies (JUCE source, user-added models)
+third_party/
+Models/User_NAMs/
+Models/User_Cabs/
+build-release/
+dist/
+dist-runtime/
+build-runtime/
+.claude/
+
+# a reference amp made from the player's own amp or amp sim stays on this machine
+Models/Reference/

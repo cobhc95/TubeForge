@@ -289,7 +289,8 @@ int runSnapGate(int argc, char** argv)
         if (auto* tf = dynamic_cast<TubForgeAudioProcessor*>(&p))
         {
             tf->apvts.getParameter("sgOn")->setValueNotifyingHost(1.0f);
-            tf->apvts.state.setProperty("uiGateTab", true, nullptr);
+            tf->apvts.state.setProperty("uiTab", 1, nullptr);
+            if (auto* adj = tf->apvts.getParameter("sgAdj3")) adj->setValueNotifyingHost(adj->convertTo0to1(8.0f));   // highs set by hand
         }
         juce::AudioBuffer<float> io(2, 512); juce::MidiBuffer midi;
         std::unique_ptr<juce::AudioProcessorEditor> ed(p.createEditor());
@@ -367,5 +368,118 @@ int runTunerTest(int, char**)
             std::printf("\n");
         }
     }
+    return 0;
+}
+
+// TubForgeBench --snap-captures <out.png>: the Captures tab (amps, presets, guide)
+int runSnapCaptures(int, char** argv)
+{
+    TubForgeAudioProcessor p;
+    p.setPlayConfigDetails(2, 2, 48000.0, 512);
+    p.prepareToPlay(48000.0, 512);
+    p.apvts.state.setProperty("uiTab", 2, nullptr);
+    std::unique_ptr<juce::AudioProcessorEditor> ed(p.createEditor());
+    ed->setVisible(true);
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(400);
+    auto img = ed->createComponentSnapshot(ed->getLocalBounds(), true, 2.0f);
+    juce::File out { juce::String { argv[2] } };
+    out.deleteFile();
+    juce::FileOutputStream os { out };
+    juce::PNGImageFormat().writeImageToStream(img, os);
+    std::cout << "captures tab " << ed->getWidth() << "x" << ed->getHeight() << "\n";
+    return 0;
+}
+
+// TubForgeBench --defaults-test: a new TubeForge has AMP GATE -75 dB and the Smart Gate on;
+// a project saved before the Smart Gate existed (no sgOn in its state) opens with the Smart Gate off
+int runDefaultsTest(int, char**)
+{
+    bool ok = true;
+    auto check = [&](bool c, const char* what) { std::cout << (c ? "PASS  " : "FAIL  ") << what << "\n"; ok = ok && c; };
+    juce::MemoryBlock oldState;
+    {
+        auto pp = std::make_unique<TubForgeAudioProcessor>(); auto& p = *pp;
+        check(std::abs(p.apvts.getRawParameterValue("gateDb")->load() + 75.0f) < 0.01f, "new TubeForge: AMP GATE -75 dB");
+        check(p.apvts.getRawParameterValue("sgOn")->load() > 0.5f, "new TubeForge: Smart Gate on");
+        juce::MemoryBlock mb; p.getStateInformation(mb);
+        auto xml = juce::AudioProcessor::getXmlFromBinary(mb.getData(), (int) mb.getSize());
+        for (auto* c : xml->getChildIterator())
+            if (c->getStringAttribute("id").startsWith("sg")) { xml->removeChildElement(c, true); break; }
+        while (auto* c = xml->getChildByAttribute("id", "sgOn")) xml->removeChildElement(c, true);
+        juce::AudioProcessor::copyXmlToBinary(*xml, oldState);
+    }
+    {
+        auto pp = std::make_unique<TubForgeAudioProcessor>(); auto& p = *pp;
+        p.setStateInformation(oldState.getData(), (int) oldState.getSize());
+        check(p.apvts.getRawParameterValue("sgOn")->load() < 0.5f, "project from before the Smart Gate: Smart Gate stays off");
+    }
+    {
+        auto aa = std::make_unique<TubForgeAudioProcessor>(); juce::MemoryBlock mb; aa->getStateInformation(mb);
+        auto pp = std::make_unique<TubForgeAudioProcessor>(); auto& p = *pp; p.apvts.getParameter("sgOn")->setValueNotifyingHost(0.0f);
+        p.setStateInformation(mb.getData(), (int) mb.getSize());
+        check(p.apvts.getRawParameterValue("sgOn")->load() > 0.5f, "project saved with the Smart Gate on: it stays on");
+    }
+    return ok ? 0 : 1;
+}
+
+// TubForgeBench --host-snap <plugin.vst3> <unused>: loads a built VST3 the way a host does and opens its window
+// (a smoke test of the release build; a hosted VST3 draws in its own native window, so no picture is taken)
+int runHostSnap(int, char** argv)
+{
+    juce::VST3PluginFormat fmt;
+    juce::OwnedArray<juce::PluginDescription> found;
+    fmt.findAllTypesForFile(found, juce::String(argv[2]));
+    if (found.isEmpty()) { std::cout << "no plugin found in " << argv[2] << "\n"; return 1; }
+    juce::String err;
+    auto inst = fmt.createInstanceFromDescription(*found[0], 48000.0, 512, err);
+    if (inst == nullptr) { std::cout << "could not load: " << err << "\n"; return 1; }
+    inst->prepareToPlay(48000.0, 512);
+    juce::MemoryBlock mb; inst->getStateInformation(mb);
+    if (auto xml = juce::AudioProcessor::getXmlFromBinary(mb.getData(), (int) mb.getSize()))
+    {
+        xml->setAttribute("uiTab", 2);
+        juce::MemoryBlock nb; juce::AudioProcessor::copyXmlToBinary(*xml, nb);
+        inst->setStateInformation(nb.getData(), (int) nb.getSize());
+    }
+    std::unique_ptr<juce::AudioProcessorEditor> ed(inst->createEditorIfNeeded());
+    if (ed == nullptr) { std::cout << "no editor\n"; return 1; }
+    ed->setVisible(true);
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(800);
+    std::cout << found[0]->name << " " << found[0]->version << " loaded, editor " << ed->getWidth() << "x" << ed->getHeight() << "\n";
+    ed.reset();
+    inst->releaseResources();
+    return 0;
+}
+
+// TubForgeBench --gate-di <di.wav> <out.wav>: the Smart Gate alone (defaults, on) on a DI; prints its level in the
+// DI's silences before and after, and the gate's noise floor per band at a few moments
+int runGateDi(int, char** argv)
+{
+    juce::AudioFormatManager fm; fm.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> r(fm.createReaderFor(juce::File(juce::String(argv[2]))));
+    if (r == nullptr) return 1;
+    const double sr = r->sampleRate; const int n = (int) r->lengthInSamples;
+    juce::AudioBuffer<float> b(1, n); r->read(&b, 0, n, 0, true, false);
+    std::vector<float> x(b.getReadPointer(0), b.getReadPointer(0) + n), y(x);
+    tubforge::SmartGate g; g.prepare(sr); tubforge::SmartGate::Params p; p.on = true; g.setParams(p);
+    for (int pos = 0; pos < n; pos += 512)
+    {
+        float* c[1] = { y.data() + pos };
+        g.process(c, 1, std::min(512, n - pos));
+        if (pos % (int) (sr * 0.5) < 512 && pos < sr * 6)
+        {
+            std::printf("t %4.1f s  level", pos / sr);
+            for (int k = 0; k < 4; ++k) std::printf(" %6.1f", g.meters.levelDb[k].load());
+            std::printf("  noise");
+            for (int k = 0; k < 4; ++k) std::printf(" %6.1f", g.meters.noiseDb[k].load());
+            std::printf("  gain");
+            for (int k = 0; k < 4; ++k) std::printf(" %6.1f", g.meters.gainDb[k].load());
+            std::printf("\n");
+        }
+    }
+    juce::File out { juce::String { argv[3] } }; out.deleteFile();
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::AudioFormatWriter> w(wav.createWriterFor(new juce::FileOutputStream(out), sr, 1, 24, {}, 0));
+    const float* yp = y.data(); w->writeFromFloatArrays(&yp, 1, n);
     return 0;
 }

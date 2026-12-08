@@ -54,6 +54,9 @@ struct AmpCaptureProfile
     bool valid = false;
     bool targetWasFullMix = false;
     float matchScorePercent = 0.0f;
+    // Smart Gate range chosen by the capture engine for this amp (dB; 0 = the gate's standard 24 dB).  An amp that was
+    // taught to stay quiet by itself gets a long range: the gate then leaves dying notes alone.
+    float gatePlayRangeDb = 0.0f;
     float targetCrestDb = 7.5f;
     float capturedCrestDb = 7.5f;
     float targetZcrHz = 3000.0f;

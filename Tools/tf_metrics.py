@@ -142,5 +142,3 @@ def compare(cand, target, mask_extra=None, verbose=False, ref_mix=None, dominanc
     return res
 
 
-def fmt(name, r):
-    return f"{name:34s} ltas {r['ltas']:5.2f} dB | mel {r['mel']:5.2f} dB | dyn {r['dyn']:5.2f} dB | texture {r['texture']:5.2f} dB  {r['tex_bands']}"

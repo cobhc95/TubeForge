@@ -12,7 +12,7 @@ public:
         : AudioProcessor(BusesProperties()
               .withInput("Input", juce::AudioChannelSet::stereo(), true)
               .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
-          apvts(*this, nullptr, "PARAMETERS", layout())
+          apvts(*this, nullptr, "PARAMETERS", layout()), refs(apvts)
     {
     }
 
@@ -37,7 +37,7 @@ public:
         juce::ScopedNoDenormals nd;
         for (int c = getTotalNumInputChannels(); c < getTotalNumOutputChannels(); ++c)
             buffer.clear(c, 0, buffer.getNumSamples());
-        gate.setParams(tubforge::gateparams::read(apvts));
+        gate.setParams(tubforge::gateparams::read(refs));
         gate.process(buffer.getArrayOfWritePointers(), std::min(2, buffer.getNumChannels()), buffer.getNumSamples());
     }
 
@@ -71,6 +71,7 @@ public:
 
     tubforge::SmartGate gate;
     juce::AudioProcessorValueTreeState apvts;
+    tubforge::gateparams::Refs refs;
 };
 
 class GateEditor : public juce::AudioProcessorEditor

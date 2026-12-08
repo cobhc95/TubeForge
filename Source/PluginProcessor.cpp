@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "gate/SmartGateParams.h"
+#include "PresetRow.h"
 
 #include <cmath>
 #include <numeric>
@@ -12,8 +13,30 @@ TubForgeAudioProcessor::TubForgeAudioProcessor()
       apvts(*this, nullptr, "PARAMETERS", createParameterLayout())
 {
     formatManager_.registerBasicFormats();
+    gateRefs_ = std::make_unique<tubforge::gateparams::Refs>(apvts);
+    int k = 0;
+    for (const char* id : { "inputDb", "gainScale", "tightOffset", "bassDb", "midDb", "trebleDb", "presenceDb", "gateDb", "outputDb", "cabEnabled" })
+        ampRefs_[static_cast<size_t>(k++)] = apvts.getRawParameterValue(id);
     ampEngine_.prepare(44100.0);
+    adoptActiveProfile();
+    tubforge::presetstore::applyStartup(apvts, tubforge::presetstore::settingsIds(), "Settings");   // the player's own starting values
+   #ifndef TUBFORGE_BENCH            // measurements start from no capture
+    loadPresetByName(kDefaultPresetName);   // a new TubeForge plays this stock preset; a project's own state replaces it
+   #endif
+}
+
+// The active profile has changed: the audio side adopts it at its next block, the saved state is rebuilt on demand
+void TubForgeAudioProcessor::markProfileChanged()
+{
+    profileGen_.fetch_add(1);
+    profileDirty_.store(true);
+}
+
+// The audio side takes over the active profile (caller holds profileMutex_, or nothing else can touch it yet)
+void TubForgeAudioProcessor::adoptActiveProfile()
+{
     ampEngine_.setProfile(activeProfile_);
+    presetGateRange_.store(activeProfile_.gatePlayRangeDb);
 }
 
 TubForgeAudioProcessor::~TubForgeAudioProcessor()
@@ -45,28 +68,39 @@ juce::AudioProcessorValueTreeState::ParameterLayout TubForgeAudioProcessor::crea
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID("presenceDb", 1), "Presence", juce::NormalisableRange<float>(-12.0f, 12.0f, 0.1f), 0.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
-        juce::ParameterID("gateDb", 1), "Gate", juce::NormalisableRange<float>(-90.0f, -20.0f, 0.5f), -58.0f));
+        juce::ParameterID("gateDb", 1), "Gate", juce::NormalisableRange<float>(-90.0f, -20.0f, 0.5f), -90.0f));   // off in a new TubeForge: the Smart Gate does the gating
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID("outputDb", 1), "Output", juce::NormalisableRange<float>(-24.0f, 12.0f, 0.1f), 0.0f));
     params.push_back(std::make_unique<juce::AudioParameterBool>(
         juce::ParameterID("cabEnabled", 1), "Cab IR", true));
-    tubforge::gateparams::add(params, false);          // Gate tab, off by default
+    tubforge::gateparams::add(params, false);          // Gate tab: off in a new TubeForge (the trained amp is quiet by itself)
+    tubforge::reverb::params::add(params);             // Reverb tab: off in a new TubeForge
 
     return { params.begin(), params.end() };
 }
 
-void TubForgeAudioProcessor::prepareToPlay(double sampleRate, int /*samplesPerBlock*/)
+void TubForgeAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
     currentSampleRate_ = (sampleRate > 8000.0) ? sampleRate : 44100.0;
     ampEngine_.prepare(currentSampleRate_);
     smartGate_.prepare(currentSampleRate_);
+    sgPost_.assign(8192, 1.0f); sgPostPos_ = 0;
+    reverb_.prepare(currentSampleRate_, samplesPerBlock);
+    {
+        const size_t n = static_cast<size_t>(std::max(16384, samplesPerBlock));
+        rvRig_.assign(n, 0.0f); rvGain_.assign(n, 0.0f); rvSongL_.assign(n, 0.0f); rvSongR_.assign(n, 0.0f);
+    }
     {
         std::lock_guard<std::mutex> lock(profileMutex_);
         tubforge::fitCabToRate(activeProfile_, currentSampleRate_);     // matched cabinet rebuilt for the host's rate
-        ampEngine_.setProfile(activeProfile_);
+        adoptActiveProfile();
     }
-    // Pre-allocate 60 seconds of live DI recording buffer (no allocations on audio thread)
-    recBuffer_.assign(static_cast<size_t>(currentSampleRate_ * 60.0), 0.0f);
+    // The 60 s REC DI buffer is allocated when REC DI is first pressed (startDiRecording, message thread), not for
+    // every instance; here it only follows a change of sample rate while a recording is running.
+    if (isRecordingDi_.load())
+        recBuffer_.assign(static_cast<size_t>(currentSampleRate_ * 60.0), 0.0f);
+    else if (recBuffer_.size() != static_cast<size_t>(currentSampleRate_ * 60.0))
+        std::vector<float>().swap(recBuffer_);
     recWritePos_.store(0);
 
     // previews are kept at the host's rate: rebuild them (in the background) when the rate changes
@@ -102,26 +136,39 @@ void TubForgeAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
     {
         std::unique_lock<std::mutex> lock(profileMutex_, std::try_to_lock);
         if (lock.owns_lock())
-            ampEngine_.setProfile(activeProfile_);
+            adoptActiveProfile();
         else
             profileDirty_.store(true);
     }
     if (getLatencySamples() != ampEngine_.latencySamples())
         setLatencySamples(ampEngine_.latencySamples());
 
+    // the knobs: read through pointers looked up once; the amp's filters are redesigned only when one has moved
     tubforge::UserToneControls ctrl;
-    ctrl.inputDb = apvts.getRawParameterValue("inputDb")->load();
-    ctrl.gainScale = apvts.getRawParameterValue("gainScale")->load();
-    ctrl.tightHzOffset = apvts.getRawParameterValue("tightOffset")->load();
-    ctrl.bassDb = apvts.getRawParameterValue("bassDb")->load();
-    ctrl.midDb = apvts.getRawParameterValue("midDb")->load();
-    ctrl.trebleDb = apvts.getRawParameterValue("trebleDb")->load();
-    ctrl.presenceDb = apvts.getRawParameterValue("presenceDb")->load();
-    ctrl.gateDb = apvts.getRawParameterValue("gateDb")->load();
-    ctrl.outputDb = apvts.getRawParameterValue("outputDb")->load();
-    ctrl.cabEnabled = apvts.getRawParameterValue("cabEnabled")->load() > 0.5f;
-    ampEngine_.setUserControls(ctrl);
-    smartGate_.setParams(tubforge::gateparams::read(apvts));
+    ctrl.inputDb = ampRefs_[0]->load();
+    ctrl.gainScale = ampRefs_[1]->load();
+    ctrl.tightHzOffset = ampRefs_[2]->load();
+    ctrl.bassDb = ampRefs_[3]->load();
+    ctrl.midDb = ampRefs_[4]->load();
+    ctrl.trebleDb = ampRefs_[5]->load();
+    ctrl.presenceDb = ampRefs_[6]->load();
+    ctrl.gateDb = ampRefs_[7]->load();
+    ctrl.outputDb = ampRefs_[8]->load();
+    ctrl.cabEnabled = ampRefs_[9]->load() > 0.5f;
+    if (!(ctrl == lastControls_))
+    {
+        ampEngine_.setUserControls(ctrl);
+        lastControls_ = ctrl;
+    }
+    {
+        auto gp = tubforge::gateparams::read(*gateRefs_);
+        // the capture says how gentle the gate may be with this amp (see the engine's [Gate] step).  A capture that
+        // could not measure it (no chord endings in its DI) gets a gentle 40 dB: the trained amp is quiet by itself,
+        // and the strict 24 dB took pinch harmonics and dying notes (they ring 15-25 dB under the pick attack).
+        const float r = presetGateRange_.load(std::memory_order_relaxed);
+        gp.playRangeDb = r >= 12.0f ? r : 40.0f;
+        smartGate_.setParams(gp);
+    }
 
     const int numSamples = buffer.getNumSamples();
     const int numInCh = getTotalNumInputChannels();
@@ -134,7 +181,7 @@ void TubForgeAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
 
     const bool recording = isRecordingDi_.load();
     size_t recPos = recWritePos_.load();
-    const size_t recCap = recBuffer_.size();
+    const size_t recCap = recording ? recBuffer_.size() : 0;
 
     float inPeak = 0.0f;
     float outPeak = 0.0f;
@@ -174,30 +221,71 @@ void TubForgeAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
     }
 
     uint32_t tw = tunerWrite_.load(std::memory_order_relaxed);   // tuner: the DI goes into its ring as it comes in
+    // Smart Gate after the amp too: its opening (from the DI) closes the amp's output, lined up with the amp's latency.
+    // Gate open or off: the gain is exactly 1 and the signal is untouched.
+    const int sgLat = std::clamp(ampEngine_.latencySamples(), 0, 8000);
+    auto postGateGain = [&]() noexcept {                 // call once per sample, after the Smart Gate has seen it
+        if (sgPost_.empty()) return 1.0f;
+        const uint32_t mask = static_cast<uint32_t>(sgPost_.size() - 1);
+        sgPost_[sgPostPos_ & mask] = smartGate_.openGain();
+        const float g = sgPost_[(sgPostPos_ - static_cast<uint32_t>(sgLat)) & mask];
+        ++sgPostPos_;
+        return g;
+    };
+
+    // The live input: the guitar DI is typically on Left (Ch 1), or mono summed if the input is stereo.  It is also
+    // what REC DI records.
+    auto liveInput = [&](int i) noexcept {
+        float v = 0.0f;
+        if (inL != nullptr && inR != nullptr)
+            v = (std::abs(inR[i]) > 1e-6f) ? 0.5f * (inL[i] + inR[i]) : inL[i];
+        else if (inL != nullptr)
+            v = inL[i];
+        if (recording && recPos < recCap)
+            recBuffer_[recPos++] = v;
+        return v;
+    };
+    // The rig: Smart Gate (off = the DI unchanged) -> amp -> the gate's opening after the amp.  The DI also goes to
+    // the input meter and the tuner.
+    auto gateIn = [&](float di, float& openGain) noexcept {
+        inPeak = std::max(inPeak, std::abs(di));
+        tunerRing_[tw++ & (kTunerRing - 1)] = di;
+        const float gated = smartGate_.processSample(di);
+        openGain = postGateGain();
+        return gated;
+    };
+    auto runRig = [&](float di) noexcept {
+        float g = 1.0f;
+        const float wet = ampEngine_.processSample(gateIn(di, g));
+        return g == 1.0f ? wet : wet * g;
+    };
 
     if (pvKind_ == kPreviewNone)
     {
-    // ---- no preview: exactly the v1.2 signal path
-    for (int i = 0; i < numSamples; ++i)
+    // ---- no preview: exactly the v1.2 signal path, a chunk at a time so the amp model gets its samples together
+    constexpr int kChunk = 128;
+    float rig[kChunk], open[kChunk];
+    for (int pos = 0; pos < numSamples; pos += kChunk)
     {
-        // Guitar DI is typically on Left (Ch 1), or mono summed if stereo input
-        float di = 0.0f;
-        if (inL != nullptr && inR != nullptr)
-            di = (std::abs(inR[i]) > 1e-6f) ? 0.5f * (inL[i] + inR[i]) : inL[i];
-        else if (inL != nullptr)
-            di = inL[i];
-
-        inPeak = std::max(inPeak, std::abs(di));
-
-        if (recording && recPos < recCap)
-            recBuffer_[recPos++] = di;
-        tunerRing_[tw++ & (kTunerRing - 1)] = di;
-
-        const float wet = ampEngine_.processSample(smartGate_.processSample(di));     // gate off = di unchanged
-        outPeak = std::max(outPeak, std::abs(wet));
-
-        if (outL != nullptr) outL[i] = wet;
-        if (outR != nullptr) outR[i] = wet;
+        const int m = std::min(kChunk, numSamples - pos);
+        for (int i = 0; i < m; ++i)
+            rig[i] = gateIn(liveInput(pos + i), open[i]);
+        ampEngine_.processBlock(rig, rig, m);
+        for (int i = 0; i < m; ++i)
+        {
+            const float wet = open[i] == 1.0f ? rig[i] : rig[i] * open[i];
+            outPeak = std::max(outPeak, std::abs(wet));
+            if (outL != nullptr) outL[pos + i] = wet;
+            if (outR != nullptr) outR[pos + i] = wet;
+        }
+    }
+    // ---- the reverb: the last stage, on the rig (off: the signal passes untouched)
+    if (outL != nullptr)
+    {
+        reverb_.process(outL, outL, outR, numSamples);
+        outPeak = 0.0f;
+        for (int i = 0; i < numSamples; ++i)
+            outPeak = std::max(outPeak, std::max(std::abs(outL[i]), outR != nullptr ? std::abs(outR[i]) : 0.0f));
     }
     }
     else
@@ -207,17 +295,10 @@ void TubForgeAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
     const float stepFast = sourceGone ? std::max(step, 1.0f / static_cast<float>(std::max(1, numSamples))) : step;
     const auto* src = pvSource_;
     const juce::int64 fadeLen = static_cast<juce::int64>(1.0f / step) + 1;
+    const bool reverbFits = static_cast<size_t>(numSamples) <= rvRig_.size();   // scratch sized in prepareToPlay
     for (int i = 0; i < numSamples; ++i)
     {
-        float live = 0.0f;
-        if (inL != nullptr && inR != nullptr)
-            live = (std::abs(inR[i]) > 1e-6f) ? 0.5f * (inL[i] + inR[i]) : inL[i];
-        else if (inL != nullptr)
-            live = inL[i];
-
-        if (recording && recPos < recCap)
-            recBuffer_[recPos++] = live;
-
+        const float live = liveInput(i);
         float pl = 0.0f, pr = 0.0f;
         if (pvKind_ != kPreviewNone)
         {
@@ -232,16 +313,20 @@ void TubForgeAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
             }
         }
         const float g = pvGain_;
-        const float di = (pvKind_ == kPreviewDi) ? live + g * (pl - live) : live;
-        inPeak = std::max(inPeak, std::abs(di));
-        tunerRing_[tw++ & (kTunerRing - 1)] = di;
-
-        const float wet = ampEngine_.processSample(smartGate_.processSample(di));
+        const float wet = runRig((pvKind_ == kPreviewDi) ? live + g * (pl - live) : live);
         float oL = wet, oR = wet;
         if (pvKind_ == kPreviewSong) { oL = wet + g * (pl - wet); oR = wet + g * (pr - wet); }
         outPeak = std::max(outPeak, std::max(std::abs(oL), std::abs(oR)));
         if (outL != nullptr) outL[i] = oL;
         if (outR != nullptr) outR[i] = oR;
+        if (reverbFits)
+        {
+            const bool song = pvKind_ == kPreviewSong;
+            rvRig_[static_cast<size_t>(i)] = wet;
+            rvGain_[static_cast<size_t>(i)] = song ? g : 0.0f;
+            rvSongL_[static_cast<size_t>(i)] = pl;
+            rvSongR_[static_cast<size_t>(i)] = pr;
+        }
 
         if (pvKind_ != kPreviewNone && pvFadingOut_ && pvGain_ <= 0.0f)
         {
@@ -252,6 +337,36 @@ void TubForgeAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
             {
                 startPreview(next);                       // switch: the new one fades in from here
                 src = pvSource_;
+            }
+        }
+    }
+    // A replaced file must not be read after this block (its buffer may be freed): the fade above ends within the
+    // block, but for some block sizes float rounding leaves the gain a hair above zero, so end it here for certain.
+    if (sourceGone && pvKind_ != kPreviewNone)
+    {
+        pvKind_ = kPreviewNone;
+        pvSource_ = nullptr;
+        previewPlaying_.store(kPreviewNone);
+    }
+    // ---- the reverb: the last stage, on the rig only; the song preview stays dry on top of it
+    if (reverbFits && outL != nullptr)
+    {
+        reverb_.process(rvRig_.data(), outL, outR, numSamples);
+        outPeak = 0.0f;
+        for (int i = 0; i < numSamples; ++i)
+        {
+            const auto k = static_cast<size_t>(i);
+            const float g = rvGain_[k];
+            if (outR != nullptr)
+            {
+                outL[i] += g * (rvSongL_[k] - outL[i]);
+                outR[i] += g * (rvSongR_[k] - outR[i]);
+                outPeak = std::max(outPeak, std::max(std::abs(outL[i]), std::abs(outR[i])));
+            }
+            else
+            {
+                outL[i] += g * (rvSongL_[k] - outL[i]);
+                outPeak = std::max(outPeak, std::abs(outL[i]));
             }
         }
     }
@@ -364,6 +479,10 @@ bool TubForgeAudioProcessor::loadTargetFile(const juce::File& file, juce::String
 
 void TubForgeAudioProcessor::startDiRecording()
 {
+    // the audio thread looks at the buffer only while the flag is set, so it can be allocated here first
+    const auto need = static_cast<size_t>(hostRate_.load() * 60.0);
+    if (!isRecordingDi_.load() && recBuffer_.size() != need)
+        recBuffer_.assign(need, 0.0f);
     recWritePos_.store(0);
     isRecordingDi_.store(true);
 }
@@ -375,12 +494,12 @@ void TubForgeAudioProcessor::stopDiRecording()
     if (n >= 4096)
     {
         std::lock_guard<std::mutex> lock(audioFilesMutex_);
-        diBuffer_.sampleRate = currentSampleRate_;
+        diBuffer_.sampleRate = hostRate_.load();
         diBuffer_.left.assign(recBuffer_.begin(), recBuffer_.begin() + static_cast<std::ptrdiff_t>(n));
         diBuffer_.right.clear();
         diSourceFile_ = juce::File();
         diIsLiveRecording_ = true;
-        const double dur = static_cast<double>(n) / currentSampleRate_;
+        const double dur = static_cast<double>(n) / hostRate_.load();
         diLabel_ = "Recorded Live DI (" + juce::String(dur, 1) + "s)";
     }
     if (n >= 4096)
@@ -431,7 +550,7 @@ void TubForgeAudioProcessor::clearSong()
 
 float TubForgeAudioProcessor::getRecordedDiSeconds() const noexcept
 {
-    return static_cast<float>(recWritePos_.load()) / static_cast<float>(currentSampleRate_);
+    return static_cast<float>(recWritePos_.load()) / static_cast<float>(hostRate_.load());
 }
 
 //==============================================================================
@@ -749,6 +868,24 @@ bool TubForgeAudioProcessor::writeTempMonoWav(const juce::File& outFile, const s
     return writer->writeFromAudioSampleBuffer(buf, 0, buf.getNumSamples());
 }
 
+// A preset name no capture or stock preset has yet: "Song (0.42)", then "Song (0.42) 2", "Song (0.42) 3"...
+// so every capture is a new preset and never overwrites an earlier one
+static juce::String uniquePresetName(juce::String base)
+{
+    base = juce::File::createLegalFileName(base).trim();
+    if (base.isEmpty()) base = "Capture";
+    const auto mine = TubForgeAudioProcessor::getPresetsDirectory();
+    const auto stock = TubForgeAudioProcessor::getStockPresetsDirectory();
+    auto taken = [&](const juce::String& n) {
+        return mine.getChildFile(n + ".tubforge").existsAsFile()
+            || (stock != juce::File() && stock.getChildFile(n + ".tubforge").existsAsFile());
+    };
+    if (!taken(base)) return base;
+    for (int i = 2;; ++i)
+        if (const auto n = base + " " + juce::String(i); !taken(n))
+            return n;
+}
+
 void TubForgeAudioProcessor::startCapture(tubforge::TargetMode mode, bool fastEngine)
 {
     if (isCapturing_.load()) return;
@@ -838,6 +975,14 @@ void TubForgeAudioProcessor::startCapture(tubforge::TargetMode mode, bool fastEn
 
                 juce::File outPreset = tmpDir.getChildFile("auto_capture_result.tubforge");
                 outPreset.deleteFile();
+                // the capture's source (DI, the part of the song, its separated guitar) is kept too, so a later engine can retrain it
+                juce::File outSource = tmpDir.getChildFile("auto_capture_result.tubsource");
+                outSource.deleteFile();
+                // the new preset's name: the song file, the part's start time, and " 2", " 3"... when that name is taken
+                juce::String plannedName = tgtFile.getFileNameWithoutExtension();
+                if (const int st = static_cast<int>(std::floor(selS + 0.5)); hasSel && st > 0)
+                    plannedName << " (" << (st / 60) << "." << juce::String(st % 60).paddedLeft('0', 2) << ")";
+                plannedName = uniquePresetName(plannedName);
 
                 juce::StringArray args;
                 args.add(pyExe.getFullPathName());
@@ -858,15 +1003,35 @@ void TubForgeAudioProcessor::startCapture(tubforge::TargetMode mode, bool fastEn
                 }
                 args.add("--root");
                 args.add(root.getFullPathName());
+                args.add("--user-amps");                               // your own amp captures
+                args.add(getUserAmpsDirectory().getFullPathName());
+                args.add("--save-source");
+                args.add(outSource.getFullPathName());
+                args.add("--source-name");
+                args.add(plannedName);
 
                 setStatus(0.03f, "Starting the capture engine...");
                 juce::ChildProcess proc;
                 if (proc.start(args, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr))
                 {
+                    // the engine reports as lines "PROGRESS <percent> <message>"
+                    // any other line is kept: when the engine fails, its last line says why (Python's "...Error: ...")
+                    juce::String lastOther;
+                    auto onLine = [&setStatus, &lastOther](const juce::String& line) {
+                        if (!line.startsWith("PROGRESS "))
+                        {
+                            if (line.contains("Error") || line.contains("Exception")) lastOther = line;
+                            return;
+                        }
+                        const auto rest = line.fromFirstOccurrenceOf("PROGRESS ", false, false);
+                        const int pct = rest.upToFirstOccurrenceOf(" ", false, false).getIntValue();
+                        setStatus(juce::jlimit(0.0f, 1.0f, pct / 100.0f), rest.fromFirstOccurrenceOf(" ", false, false));
+                    };
                     juce::String pending;
                     char buf[512];
                     while (proc.isRunning())
                     {
+                        if (shuttingDown_.load()) { proc.kill(); break; }      // the plugin is being closed: do not wait for the capture
                         const int nRead = proc.readProcessOutput(buf, sizeof(buf) - 1);
                         if (nRead > 0)
                         {
@@ -874,15 +1039,8 @@ void TubForgeAudioProcessor::startCapture(tubforge::TargetMode mode, bool fastEn
                             pending += juce::String::fromUTF8(buf, nRead);
                             while (pending.containsChar('\n'))
                             {
-                                auto line = pending.upToFirstOccurrenceOf("\n", false, false).trim();
+                                onLine(pending.upToFirstOccurrenceOf("\n", false, false).trim());
                                 pending = pending.fromFirstOccurrenceOf("\n", false, false);
-                                if (line.startsWith("PROGRESS "))
-                                {
-                                    auto rest = line.fromFirstOccurrenceOf("PROGRESS ", false, false);
-                                    const int pct = rest.upToFirstOccurrenceOf(" ", false, false).getIntValue();
-                                    auto msg = rest.fromFirstOccurrenceOf(" ", false, false);
-                                    setStatus(juce::jlimit(0.0f, 1.0f, pct / 100.0f), msg);
-                                }
                             }
                         }
                         else
@@ -891,34 +1049,18 @@ void TubForgeAudioProcessor::startCapture(tubforge::TargetMode mode, bool fastEn
                         }
                     }
 
-                    // Drain any remaining output
-                    auto tail = proc.readAllProcessOutput();
-                    if (tail.isNotEmpty())
-                    {
-                        auto lines = juce::StringArray::fromLines(tail);
-                        for (const auto& line : lines)
-                        {
-                            if (line.startsWith("PROGRESS "))
-                            {
-                                auto rest = line.fromFirstOccurrenceOf("PROGRESS ", false, false);
-                                const int pct = rest.upToFirstOccurrenceOf(" ", false, false).getIntValue();
-                                auto msg = rest.fromFirstOccurrenceOf(" ", false, false);
-                                setStatus(juce::jlimit(0.0f, 1.0f, pct / 100.0f), msg);
-                            }
-                        }
-                    }
+                    // whatever was still in the pipe
+                    for (const auto& line : juce::StringArray::fromLines(proc.readAllProcessOutput()))
+                        onLine(line);
 
                     if (outPreset.existsAsFile() && loadProfileFromFile(outPreset))
                     {
-                        // keep every finished capture as a preset, named after the song file it was matched to
-                        auto presetName = juce::File::createLegalFileName(tgtFile.getFileNameWithoutExtension()).trim();
-                        if (presetName.isEmpty()) presetName = "Capture";
-                        // a part that does not start at 0:00 gets its start time, so a second part never overwrites the first
-                        const int startSec = static_cast<int>(std::floor(selS + 0.5));
-                        if (hasSel && startSec > 0)
-                            presetName << " (" << (startSec / 60) << "." << juce::String(startSec % 60).paddedLeft('0', 2) << ")";
+                        // every finished capture is a new preset; capturing the same part again never overwrites the earlier one
+                        const auto presetName = plannedName;
                         if (outPreset.copyFileTo(getPresetsDirectory().getChildFile(presetName + ".tubforge")))
                         {
+                            if (outSource.existsAsFile())
+                                outSource.copyFileTo(getSourcesDirectory().getChildFile(presetName + ".tubsource"));
                             std::lock_guard<std::mutex> sl(statusMutex_);
                             currentPresetName_ = presetName;
                         }
@@ -932,7 +1074,11 @@ void TubForgeAudioProcessor::startCapture(tubforge::TargetMode mode, bool fastEn
                     }
                     else
                     {
-                        setStatus(1.0f, "The capture failed. Check that the song file plays, then try again.");
+                        // say what went wrong: the engine's error (cut to fit the status line), or the song when there is none
+                        auto why = lastOther.trim();
+                        if (why.length() > 140) why = why.substring(0, 137) + "...";
+                        setStatus(1.0f, why.isNotEmpty() ? "The capture failed - " + why
+                                                         : "The capture failed. Check that the song file plays, then try again.");
                         isCapturing_.store(false);
                         return;
                     }
@@ -953,12 +1099,23 @@ void TubForgeAudioProcessor::startCapture(tubforge::TargetMode mode, bool fastEn
         if (result.valid)
         {
             result.cabModelName = "2048-Tap Minimum-Phase Tone-Match Cab";
-            tubforge::fitCabToRate(result, currentSampleRate_);
+            tubforge::fitCabToRate(result, hostRate_.load());
             {
                 std::lock_guard<std::mutex> pl(profileMutex_);
                 activeProfile_ = result;
             }
-            profileDirty_.store(true);
+            markProfileChanged();
+
+            // this capture is a new preset too, so the preset list never still shows the previous one
+            juce::String base = tgtFile.existsAsFile() ? tgtFile.getFileNameWithoutExtension() : targetName;
+            if (const int st = static_cast<int>(std::floor(selS + 0.5)); hasSel && st > 0)
+                base << " (" << (st / 60) << "." << juce::String(st % 60).paddedLeft('0', 2) << ")";
+            const auto presetName = uniquePresetName(base);
+            const bool saved = saveProfileToFile(getPresetsDirectory().getChildFile(presetName + ".tubforge"));
+            {
+                std::lock_guard<std::mutex> sl(statusMutex_);
+                currentPresetName_ = saved ? presetName : juce::String();
+            }
 
             setStatus(1.0f, fastEngine ? juce::String("Captured with the fast built-in matcher, on overall tone.")
                                        : juce::String("Captured with the fast built-in matcher (the neural engine was not found), on overall tone."));
@@ -1013,6 +1170,7 @@ juce::var TubForgeAudioProcessor::profileToJson(const tubforge::AmpCaptureProfil
     obj->setProperty("valid", p.valid);
     obj->setProperty("targetWasFullMix", p.targetWasFullMix);
     obj->setProperty("matchScorePercent", p.matchScorePercent);
+    obj->setProperty("smartGateRangeDb", p.gatePlayRangeDb);
     obj->setProperty("targetCrestDb", p.targetCrestDb);
     obj->setProperty("capturedCrestDb", p.capturedCrestDb);
     obj->setProperty("useNeuralWaveNet", p.useNeuralWaveNet);
@@ -1195,6 +1353,8 @@ bool TubForgeAudioProcessor::jsonToProfile(const juce::var& v, tubforge::AmpCapt
     out.valid = static_cast<bool>(obj->getProperty("valid"));
     out.targetWasFullMix = static_cast<bool>(obj->getProperty("targetWasFullMix"));
     out.matchScorePercent = static_cast<float>(obj->getProperty("matchScorePercent"));
+    if (obj->hasProperty("smartGateRangeDb"))
+        out.gatePlayRangeDb = static_cast<float>(obj->getProperty("smartGateRangeDb"));
     out.targetCrestDb = static_cast<float>(obj->getProperty("targetCrestDb"));
     out.capturedCrestDb = static_cast<float>(obj->getProperty("capturedCrestDb"));
 
@@ -1421,7 +1581,11 @@ juce::File TubForgeAudioProcessor::getPresetsDirectory()
    #ifndef TUBFORGE_PRESETS_FOLDER
     #define TUBFORGE_PRESETS_FOLDER "TubeForge - Unified"      // the owner's existing captures live here
    #endif
-    auto dir = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile(TUBFORGE_PRESETS_FOLDER).getChildFile("Presets");
+    juce::String folder = TUBFORGE_PRESETS_FOLDER;
+   #ifdef TUBFORGE_BENCH
+    if (const auto f = juce::SystemStats::getEnvironmentVariable("TUBFORGE_DOCS_FOLDER", {}); f.isNotEmpty()) folder = f;   // bench pictures
+   #endif
+    auto dir = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile(folder).getChildFile("Presets");
     dir.createDirectory();
     return dir;
 }
@@ -1430,7 +1594,209 @@ juce::File TubForgeAudioProcessor::getPresetsDirectory()
 juce::File TubForgeAudioProcessor::getStockPresetsDirectory()
 {
     const auto root = findProjectRoot();
-    return root == juce::File() ? juce::File() : root.getChildFile("Presets");
+    return root == juce::File() ? juce::File() : root.getChildFile("Captures").getChildFile("Presets");
+}
+
+juce::File TubForgeAudioProcessor::getUserAmpsDirectory()
+{
+    auto dir = getPresetsDirectory().getParentDirectory().getChildFile("Captures").getChildFile("My amps");
+    dir.createDirectory();
+    return dir;
+}
+
+// A .nam file the plugin can play: WaveNet, readable, and a layout the built-in NAM engine runs
+bool TubForgeAudioProcessor::checkNamFile(const juce::File& f, juce::String& why)
+{
+    const auto v = juce::JSON::parse(f);
+    auto* obj = v.getDynamicObject();
+    if (obj == nullptr) { why = "not usable: can't read this file"; return false; }
+    const auto arch = obj->getProperty("architecture").toString();
+    if (arch != "WaveNet") { why = "not usable: " + (arch.isEmpty() ? juce::String("unknown") : arch) + " model, only WaveNet"; return false; }
+    tubforge::AmpCaptureProfile p;
+    if (!jsonToProfile(v, p) || !p.officialNam.valid) { why = "not usable: can't read the model"; return false; }
+    tubforge::OfficialNamEngine e;
+    if (!e.load(p.officialNam)) { why = "not usable: this WaveNet layout isn't supported"; return false; }
+    return true;
+}
+
+std::vector<TubForgeAudioProcessor::CaptureEntry> TubForgeAudioProcessor::listAmpCaptures()
+{
+    std::vector<CaptureEntry> out;
+    const auto root = findProjectRoot();
+    auto kindName = [](const juce::String& c) {
+        return c == "metal" ? juce::String("high gain") : c;
+    };
+    // stock: the Captures pack (or, in a development folder, Models/bank_config.json)
+    const auto pack = root.getChildFile("Captures").getChildFile("captures.json");
+    if (root != juce::File() && pack.existsAsFile())
+    {
+        const auto v = juce::JSON::parse(pack);
+        if (auto* arr = v.getProperty("amps", {}).getArray())
+            for (const auto& a : *arr)
+            {
+                CaptureEntry e;
+                e.name = a.getProperty("name", {}).toString();
+                e.kind = kindName(a.getProperty("category", {}).toString());
+                const auto author = a.getProperty("author", {}).toString();
+                e.from = author.isEmpty() ? juce::String("Stock") : "Stock - " + author;
+                e.file = root.getChildFile("Captures").getChildFile("Amps").getChildFile(a.getProperty("file", {}).toString());
+                e.usable = e.file.existsAsFile();
+                if (!e.usable) e.why = "missing: run the engine setup again";
+                out.push_back(e);
+            }
+    }
+    else if (root != juce::File())
+    {
+        const auto v = juce::JSON::parse(root.getChildFile("Models").getChildFile("bank_config.json"));
+        if (auto* arr = v.getProperty("amps", {}).getArray())
+            for (const auto& a : *arr)
+            {
+                CaptureEntry e;
+                e.name = a.getProperty("name", {}).toString();
+                e.kind = kindName(a.getProperty("category", {}).toString());
+                e.from = "Stock";
+                e.file = root.getChildFile(a.getProperty("path", {}).toString());
+                e.usable = e.file.existsAsFile();
+                if (!e.usable) e.why = "missing";
+                out.push_back(e);
+            }
+    }
+    // yours: My amps, and the older engine folder Models/User_NAMs
+    juce::Array<juce::File> dirs { getUserAmpsDirectory() };
+    if (root != juce::File()) dirs.add(root.getChildFile("Models").getChildFile("User_NAMs"));
+    std::vector<CaptureEntry> yours;
+    for (const auto& d : dirs)
+        for (const auto& f : d.findChildFiles(juce::File::findFiles, false, "*.nam"))
+        {
+            CaptureEntry e;
+            e.name = f.getFileNameWithoutExtension();
+            e.kind = "-";
+            e.from = "Yours";
+            e.file = f;
+            e.usable = checkNamFile(f, e.why);
+            yours.push_back(e);
+        }
+    std::sort(yours.begin(), yours.end(), [](const auto& a, const auto& b) { return a.name.compareNatural(b.name) < 0; });
+    out.insert(out.begin(), yours.begin(), yours.end());          // yours first
+    return out;
+}
+
+// a string field of a preset, found in its text (a preset holds an amp network: parsing all of it for a list is slow)
+static juce::String presetTextField(const juce::String& text, const juce::String& key)
+{
+    const int i = text.indexOf("\"" + key + "\"");
+    if (i < 0) return {};
+    const auto rest = text.substring(i + key.length() + 2, i + key.length() + 300).fromFirstOccurrenceOf(":", false, false).trimStart();
+    return rest.startsWithChar('"') ? rest.substring(1).upToFirstOccurrenceOf("\"", false, false) : juce::String();
+}
+
+juce::File TubForgeAudioProcessor::getSourcesDirectory()
+{
+    auto dir = getPresetsDirectory().getSiblingFile("Capture Sources");
+    dir.createDirectory();
+    return dir;
+}
+
+juce::File TubForgeAudioProcessor::findCaptureSource(const juce::File& preset)
+{
+    const auto dir = getSourcesDirectory();
+    const auto named = presetTextField(preset.loadFileAsString(), "captureSource");
+    if (named.isNotEmpty())
+        if (const auto f = dir.getChildFile(juce::File::createLegalFileName(named) + ".tubsource"); f.existsAsFile()) return f;
+    return dir.getChildFile(preset.getFileNameWithoutExtension() + ".tubsource");
+}
+
+void TubForgeAudioProcessor::startRetrain(const juce::String& presetName)
+{
+    if (isCapturing_.load()) return;
+    auto setStatus = [this](float p, const juce::String& s) {
+        captureProgress_.store(p);
+        std::lock_guard<std::mutex> sl(statusMutex_);
+        captureStatus_ = s;
+    };
+    auto preset = getPresetsDirectory().getChildFile(presetName + ".tubforge");
+    if (!preset.existsAsFile())
+        if (const auto stock = getStockPresetsDirectory(); stock.isDirectory()) preset = stock.getChildFile(presetName + ".tubforge");
+    const auto source = findCaptureSource(preset);
+    const auto root = findProjectRoot();
+    const auto script = root.getChildFile("Tools/tubforge_engine.py");
+    const auto pyExe = findPython(root);
+    if (!source.existsAsFile()) { setStatus(1.0f, "No capture source is kept for this preset on this PC, so it cannot be retrained."); return; }
+    if (!script.existsAsFile() || !pyExe.existsAsFile()) { setStatus(1.0f, "The capture engine was not found."); return; }
+    playPreview(kPreviewNone);
+    if (captureThread_.joinable())
+        captureThread_.join();
+    isCapturing_.store(true);
+    captureProgress_.store(0.02f);
+    captureThread_ = std::thread([this, presetName, source, root, script, pyExe, setStatus]() {
+        auto tmpDir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("TubeForgeUnified");
+        tmpDir.createDirectory();
+        const auto outPreset = tmpDir.getChildFile("retrain_result.tubforge");
+        outPreset.deleteFile();
+        juce::StringArray args { pyExe.getFullPathName(), script.getFullPathName(), source.getFullPathName(), "--preset", outPreset.getFullPathName(),
+                                 "--root", root.getFullPathName(), "--user-amps", getUserAmpsDirectory().getFullPathName(),
+                                 "--source-name", source.getFileNameWithoutExtension() };
+        setStatus(0.03f, "Retraining " + presetName + ": starting the capture engine...");
+        juce::ChildProcess proc;
+        if (proc.start(args, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr))
+        {
+            auto onLine = [&](const juce::String& line) {
+                if (!line.startsWith("PROGRESS ")) return;
+                const auto rest = line.fromFirstOccurrenceOf("PROGRESS ", false, false);
+                setStatus(juce::jlimit(0.0f, 1.0f, rest.upToFirstOccurrenceOf(" ", false, false).getIntValue() / 100.0f),
+                          "Retraining: " + rest.fromFirstOccurrenceOf(" ", false, false));
+            };
+            juce::String pending;
+            char buf[512];
+            while (proc.isRunning())
+            {
+                if (shuttingDown_.load()) { proc.kill(); break; }
+                const int nRead = proc.readProcessOutput(buf, sizeof(buf) - 1);
+                if (nRead <= 0) { juce::Thread::sleep(40); continue; }
+                buf[nRead] = '\0';
+                pending += juce::String::fromUTF8(buf, nRead);
+                while (pending.containsChar('\n'))
+                {
+                    onLine(pending.upToFirstOccurrenceOf("\n", false, false).trim());
+                    pending = pending.fromFirstOccurrenceOf("\n", false, false);
+                }
+            }
+            for (const auto& line : juce::StringArray::fromLines(proc.readAllProcessOutput()))
+                onLine(line);
+        }
+        if (outPreset.existsAsFile() && loadProfileFromFile(outPreset))
+        {
+            // beside the old one, so the two can be compared before the old one is thrown away
+            const auto newName = presetName.endsWith(" retrained") ? presetName : presetName + " retrained";
+            if (outPreset.copyFileTo(getPresetsDirectory().getChildFile(newName + ".tubforge")))
+            {
+                std::lock_guard<std::mutex> sl(statusMutex_);
+                currentPresetName_ = newName;
+            }
+            setStatus(1.0f, "Retrained with today's engine and saved as \"" + newName + "\".");
+        }
+        else
+            setStatus(1.0f, "The retrain failed. The preset is unchanged.");
+        isCapturing_.store(false);
+    });
+}
+
+std::vector<TubForgeAudioProcessor::CaptureEntry> TubForgeAudioProcessor::listPresets()
+{
+    std::vector<CaptureEntry> out;
+    for (const auto& f : getPresetsDirectory().findChildFiles(juce::File::findFiles, false, "*.tubforge"))
+        out.push_back({ f.getFileNameWithoutExtension(), {}, "Yours", f, true, {} });
+    if (const auto stock = getStockPresetsDirectory(); stock.isDirectory())
+        for (const auto& f : stock.findChildFiles(juce::File::findFiles, false, "*.tubforge"))
+            out.push_back({ f.getFileNameWithoutExtension(), {}, "Stock", f, true, {} });
+    for (auto& e : out)
+    {
+        e.engine = presetTextField(e.file.loadFileAsString(), "engineVersion");
+        e.hasSource = findCaptureSource(e.file).existsAsFile();
+    }
+    std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) {
+        return a.from != b.from ? a.from == "Stock" : a.name.compareNatural(b.name) < 0; });
+    return out;
 }
 
 juce::StringArray TubForgeAudioProcessor::listPresetNames()
@@ -1481,12 +1847,12 @@ bool TubForgeAudioProcessor::loadProfileFromFile(const juce::File& file)
     if (!jsonToProfile(parsed, loaded))
         return false;
 
-    tubforge::fitCabToRate(loaded, currentSampleRate_);
+    tubforge::fitCabToRate(loaded, hostRate_.load());
     {
         std::lock_guard<std::mutex> lock(profileMutex_);
         activeProfile_ = loaded;
     }
-    profileDirty_.store(true);
+    markProfileChanged();
     {
         std::lock_guard<std::mutex> sl(statusMutex_);
         captureStatus_ = "Loaded: " + juce::String(loaded.useOfficialNam && loaded.officialNam.valid ? loaded.officialNam.modelName : loaded.name);
@@ -1532,9 +1898,9 @@ bool TubForgeAudioProcessor::loadCustomCabIrFile(const juce::File& file)
         std::lock_guard<std::mutex> lock(profileMutex_);
         activeProfile_.cabIr = newIr;
         activeProfile_.cabModelName = file.getFileNameWithoutExtension().toStdString();
-        tubforge::fitCabToRate(activeProfile_, currentSampleRate_);
+        tubforge::fitCabToRate(activeProfile_, hostRate_.load());
     }
-    profileDirty_.store(true);
+    markProfileChanged();
     {
         std::lock_guard<std::mutex> sl(statusMutex_);
         captureStatus_ = "Loaded Studio Cab IR: " + file.getFileNameWithoutExtension();
@@ -1555,9 +1921,22 @@ void TubForgeAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
     auto xml = state.createXml();
-    auto profileJson = juce::JSON::toString(profileToJson(getActiveProfileCopy()), true);
+    // The profile as JSON (about 360 KB) is only written out again when the profile has changed: hosts ask for the
+    // state on every save, autosave and undo point.
+    juce::String profileJson;
+    {
+        std::lock_guard<std::mutex> lock(stateJsonMutex_);
+        const auto gen = profileGen_.load();
+        if (stateJsonGen_ != gen || stateJson_.isEmpty())
+        {
+            stateJson_ = juce::JSON::toString(profileToJson(getActiveProfileCopy()), true);
+            stateJsonGen_ = gen;
+        }
+        profileJson = stateJson_;
+    }
     xml->setAttribute("tubforgeProfileJson", profileJson);
     tubforge::gateparams::saveLearned(*xml, smartGate_);
+    xml->setAttribute("tubforgePresetName", getCurrentPresetName());       // the amp preset's name, shown again on reopening
     copyXmlToBinary(*xml, destData);
 }
 
@@ -1568,13 +1947,19 @@ void TubForgeAudioProcessor::setStateInformation(const void* data, int sizeInByt
     {
         const auto profileJson = xmlState->getStringAttribute("tubforgeProfileJson");
         xmlState->removeAttribute("tubforgeProfileJson");
+        const auto presetName = xmlState->getStringAttribute("tubforgePresetName");     // empty before 0.1.11
+        xmlState->removeAttribute("tubforgePresetName");
         tubforge::gateparams::loadLearned(*xmlState, smartGate_);
+        const bool hasSmartGate = xmlState->getChildByAttribute("id", "sgOn") != nullptr;   // saved before 0.1.4: no Smart Gate
         apvts.replaceState(juce::ValueTree::fromXml(*xmlState));
         playPreview(kPreviewNone);              // a state recalled by the host never starts or keeps a preview
+        if (!hasSmartGate)                       // a project from before the Smart Gate sounds as it did: gate off
+            if (auto* sg = apvts.getParameter("sgOn")) sg->setValueNotifyingHost(0.0f);
 
         // the host's "reset to default" recalls the state the plugin had when it was added: no capture loaded.
         // Then the window goes back to empty too: no DI, no song.
-        if (profileJson.isEmpty() || profileJson == juce::JSON::toString(profileToJson(tubforge::AmpCaptureProfile{}), true))
+        static const juce::String noCaptureJson = juce::JSON::toString(profileToJson(tubforge::AmpCaptureProfile{}), true);
+        if (profileJson.isEmpty() || profileJson == noCaptureJson)
         {
             if (!isCapturing())
             {
@@ -1593,13 +1978,97 @@ void TubForgeAudioProcessor::setStateInformation(const void* data, int sizeInByt
             tubforge::AmpCaptureProfile loaded;
             if (jsonToProfile(juce::JSON::parse(profileJson), loaded))
             {
-                tubforge::fitCabToRate(loaded, currentSampleRate_);
-                std::lock_guard<std::mutex> lock(profileMutex_);
-                activeProfile_ = loaded;
-                profileDirty_.store(true);
+                tubforge::fitCabToRate(loaded, hostRate_.load());
+                {
+                    std::lock_guard<std::mutex> lock(profileMutex_);
+                    activeProfile_ = loaded;
+                    markProfileChanged();
+                }
+                std::lock_guard<std::mutex> sl(statusMutex_);
+                currentPresetName_ = presetName;          // the project's own capture: not the preset a new TubeForge opens with
             }
         }
     }
+}
+
+// ---- Programs
+static const char* const kProgramUiKeys[] = { "preset_GatePresets", "preset_Settings", "preset_ReverbPresets" };
+
+juce::File TubForgeAudioProcessor::getProgramsDirectory()
+{
+    return tubforge::presetstore::folder("Programs");
+}
+
+juce::StringArray TubForgeAudioProcessor::listProgramNames()
+{
+    juce::StringArray n;
+    for (const auto& f : getProgramsDirectory().findChildFiles(juce::File::findFiles, false, "*.tubprogram"))
+        n.add(f.getFileNameWithoutExtension());
+    n.sortNatural();
+    return n;
+}
+
+bool TubForgeAudioProcessor::saveProgram(const juce::String& name)
+{
+    if (name.isEmpty()) return false;
+    juce::XmlElement xml("TubeForgeProgram");
+    xml.setAttribute("version", 1);
+    xml.setAttribute("engine", JucePlugin_VersionString);
+    xml.setAttribute("ampPreset", getCurrentPresetName());
+    for (auto* k : kProgramUiKeys)
+        if (apvts.state.hasProperty(k)) xml.setAttribute(k, apvts.state.getProperty(k).toString());
+    for (auto* rp : getParameters())
+        if (auto* p = dynamic_cast<juce::RangedAudioParameter*>(rp))
+        {
+            auto* e = xml.createNewChildElement("p");
+            e->setAttribute("id", p->paramID);
+            e->setAttribute("v", static_cast<double>(p->convertFrom0to1(p->getValue())));
+        }
+    tubforge::gateparams::saveLearned(xml, smartGate_);
+    xml.createNewChildElement("amp")->addTextElement(juce::JSON::toString(profileToJson(getActiveProfileCopy()), true));
+    if (!xml.writeTo(getProgramsDirectory().getChildFile(name + ".tubprogram"))) return false;
+    apvts.state.setProperty("programName", name, nullptr);
+    return true;
+}
+
+bool TubForgeAudioProcessor::loadProgram(const juce::String& name)
+{
+    const auto xml = juce::XmlDocument::parse(getProgramsDirectory().getChildFile(name + ".tubprogram"));
+    if (xml == nullptr || !xml->hasTagName("TubeForgeProgram")) return false;
+
+    // the amp first (the knobs below are the amp's own settings too)
+    const auto ampPreset = xml->getStringAttribute("ampPreset");
+    if (auto* amp = xml->getChildByName("amp"))
+    {
+        tubforge::AmpCaptureProfile loaded;
+        if (jsonToProfile(juce::JSON::parse(amp->getAllSubText()), loaded))
+        {
+            tubforge::fitCabToRate(loaded, hostRate_.load());
+            std::lock_guard<std::mutex> lock(profileMutex_);
+            activeProfile_ = loaded;
+            markProfileChanged();
+        }
+    }
+    for (auto* e : xml->getChildWithTagNameIterator("p"))
+        if (auto* p = apvts.getParameter(e->getStringAttribute("id")))
+        {
+            const float v = juce::jlimit(0.0f, 1.0f, p->convertTo0to1(static_cast<float>(e->getDoubleAttribute("v"))));
+            if (std::abs(v - p->getValue()) < 1e-7f) continue;
+            p->beginChangeGesture();
+            p->setValueNotifyingHost(v);
+            p->endChangeGesture();
+        }
+    tubforge::gateparams::loadLearned(*xml, smartGate_);
+    for (auto* k : kProgramUiKeys)
+    {
+        if (xml->hasAttribute(k)) apvts.state.setProperty(k, xml->getStringAttribute(k), nullptr);
+        else apvts.state.removeProperty(k, nullptr);
+    }
+    apvts.state.setProperty("programName", name, nullptr);
+    std::lock_guard<std::mutex> sl(statusMutex_);
+    currentPresetName_ = ampPreset;
+    captureStatus_ = "Program loaded: " + name;
+    return true;
 }
 
 juce::AudioProcessorEditor* TubForgeAudioProcessor::createEditor()

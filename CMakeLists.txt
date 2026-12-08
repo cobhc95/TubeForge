@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(TubForgeUnified VERSION 0.1.5 LANGUAGES C CXX)
+project(TubForgeUnified VERSION 0.1.11 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -54,9 +54,13 @@ juce_add_plugin(TubForge
 target_sources(TubForge
     PRIVATE
         Source/PluginProcessor.cpp
+        Source/dsp/NamKernelAvx.cpp
         Source/PluginEditor.cpp
         Source/gate/SmartGatePanel.cpp
         Source/tuner/TunerStrip.cpp
+        Source/CapturesPanel.cpp
+        Source/reverb/RoomIR.cpp
+        Source/reverb/ReverbPanel.cpp
 )
 
 target_include_directories(TubForge
@@ -88,16 +92,29 @@ target_link_libraries(TubForge
         juce::juce_recommended_warning_flags
 )
 
+# The neural amp's inner loops for processors with AVX: this one file is compiled for AVX and only called after a
+# run-time check (OfficialNamEngine.h).  No whole-program optimisation for it, so its code stays in its own file.
+if (MSVC)
+    set_source_files_properties(Source/dsp/NamKernelAvx.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX;/GL-")
+else()
+    set_source_files_properties(Source/dsp/NamKernelAvx.cpp PROPERTIES COMPILE_OPTIONS "-mavx")
+endif()
+
 # Offline bench of the REAL plugin processor (CPU use + output for null tests against the engine)
 juce_add_console_app(TubForgeBench PRODUCT_NAME "TubForgeBench")
-target_sources(TubForgeBench PRIVATE Tools/BenchMain.cpp Tools/UiTest.cpp Tools/GateTest.cpp Tools/GateBenchEntry.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp
-    Source/gate/SmartGatePanel.cpp Source/tuner/TunerStrip.cpp)
+target_sources(TubForgeBench PRIVATE Tools/BenchMain.cpp Tools/UiTest.cpp Tools/GateTest.cpp Tools/GateBenchEntry.cpp Tools/ReverbTest.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp
+    Source/dsp/NamKernelAvx.cpp
+    Source/gate/SmartGatePanel.cpp Source/tuner/TunerStrip.cpp Source/CapturesPanel.cpp
+    Source/reverb/RoomIR.cpp Source/reverb/ReverbPanel.cpp)
 target_include_directories(TubForgeBench PRIVATE Source)
 target_compile_definitions(TubForgeBench PRIVATE
     JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_DISPLAY_SPLASH_SCREEN=0 JUCE_MODAL_LOOPS_PERMITTED=1
-    TUBFORGE_PROJECT_ROOT="${CMAKE_SOURCE_DIR}"
+    TUBFORGE_PROJECT_ROOT="${CMAKE_SOURCE_DIR}" TUBFORGE_BENCH=1 JUCE_PLUGINHOST_VST3=1
     JucePlugin_Name="TubeForge" JucePlugin_VersionString="${PROJECT_VERSION}" JucePlugin_IsSynth=0 JucePlugin_WantsMidiInput=0 JucePlugin_ProducesMidiOutput=0
     JucePlugin_IsMidiEffect=0 JucePlugin_EditorRequiresKeyboardFocus=0 JucePlugin_Build_Standalone=0)
+if(MSVC)
+    target_link_options(TubForgeBench PRIVATE /STACK:16777216)   # tests keep whole plugin instances on the stack
+endif()
 target_link_libraries(TubForgeBench PRIVATE juce::juce_audio_utils juce::juce_dsp
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags)
 
@@ -120,6 +137,9 @@ juce_add_plugin(TubeForgeGate
 )
 target_sources(TubeForgeGate PRIVATE Source/gate/GatePlugin.cpp Source/gate/SmartGatePanel.cpp)
 target_include_directories(TubeForgeGate PRIVATE Source)
+if(TUBFORGE_RELEASE)
+    target_compile_definitions(TubeForgeGate PUBLIC TUBFORGE_PRESETS_FOLDER="TubeForge")
+endif()
 target_compile_definitions(TubeForgeGate PUBLIC
     JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_DISPLAY_SPLASH_SCREEN=0)
 target_link_libraries(TubeForgeGate

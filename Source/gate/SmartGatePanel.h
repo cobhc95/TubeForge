@@ -2,6 +2,7 @@
 
 #include <juce_gui_extra/juce_gui_extra.h>
 #include "SmartGateParams.h"
+#include "../PresetRow.h"
 
 namespace tubforge
 {
@@ -29,11 +30,27 @@ public:
     void visibilityChanged() override;
     void setOutName(const juce::String& s) { outName_ = s; }     // the last step of the signal line: OUT, or AMP in TubeForge
 
+    // drag a band's orange threshold line to set that band by hand; double-click it to go back to automatic
+    void mouseMove(const juce::MouseEvent& e) override;
+    void mouseDown(const juce::MouseEvent& e) override;
+    void mouseDrag(const juce::MouseEvent& e) override;
+    void mouseUp(const juce::MouseEvent& e) override;
+    void mouseDoubleClick(const juce::MouseEvent& e) override;
+
 private:
     void timerCallback() override;
     void setupKnob(juce::Slider& s, juce::Label& l, const juce::String& name, const juce::String& id,
                    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>& att);
     juce::String statusText() const;
+    juce::Rectangle<float> plotArea() const;
+    juce::Rectangle<float> column(int k) const;
+    float yOf(float db) const;
+    float dbAt(float y) const;
+    int lineHit(juce::Point<float> p) const;          // the band whose threshold line is under p, or -1
+    float bandAdj(int k) const;
+    void setBandAdj(int k, float db);
+    int dragBand_ = -1;
+    float dragStartAdj_ = 0.0f, dragStartY_ = 0.0f;
 
     juce::AudioProcessorValueTreeState& state_;
     SmartGate& gate_;
@@ -42,6 +59,7 @@ private:
     GateSwitch toneSwitch_ { juce::Colour(0xff22c55e) };
     juce::ToggleButton autoBox_ { "Find noise automatically" };
     juce::TextButton learnBtn_ { "LEARN NOISE (2 s)" };
+    PresetRow presetRow_ { state_, presetstore::gateIds(), "Gate Presets", "Gate preset", false };   // for every project, both plugins
     juce::Slider thresholdKnob_, depthKnob_, releaseKnob_, evenKnob_;
     juce::Label thresholdLbl_, depthLbl_, releaseLbl_, evenLbl_, toneLbl_;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> thresholdAtt_, depthAtt_, releaseAtt_, evenAtt_;

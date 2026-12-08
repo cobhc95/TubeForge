@@ -11,6 +11,8 @@ const juce::Colour kAccentCyan  { 0xff38bdf8 };
 const juce::Colour kTextPrimary { 0xfff1f5f9 };
 const juce::Colour kTextMuted   { 0xff94a3b8 };
 const juce::Colour kDim         { 0xff3a4252 };   // song outside the selected part
+constexpr int kHeaderH = 90;     // the header: title, tuner and meters; then the program and the tabs
+constexpr int kBodyY = kHeaderH - 54;   // the Rig page sits this far lower than in the one-row header
 
 juce::String minSec(double sec)
 {
@@ -353,9 +355,29 @@ void SongStrip::filesDropped(const juce::StringArray& files, int, int)
 
 //==============================================================================
 TubForgeAudioProcessorEditor::TubForgeAudioProcessorEditor(TubForgeAudioProcessor& p)
-    : AudioProcessorEditor(&p), processor_(p)
+    : AudioProcessorEditor(&p), processor_(p), view_(p)
 {
-    setSize(880, 692);
+    addAndMakeVisible(view_);
+    view_.setBounds(0, 0, kViewW, kViewH);
+    // 60 % to 200 % of the designed size, always in its proportions; the host's window edge and the corner both resize
+    setResizable(true, true);
+    setResizeLimits(kViewW * 6 / 10, kViewH * 6 / 10, kViewW * 2, kViewH * 2);
+    if (auto* c = getConstrainer()) c->setFixedAspectRatio(static_cast<double>(kViewW) / kViewH);
+    const double scale = juce::jlimit(0.6, 2.0, static_cast<double>(processor_.apvts.state.getProperty("uiScale", 1.0)));
+    setSize(juce::roundToInt(kViewW * scale), juce::roundToInt(kViewH * scale));
+}
+
+void TubForgeAudioProcessorEditor::resized()
+{
+    const float scale = static_cast<float>(getWidth()) / static_cast<float>(kViewW);
+    view_.setTransform(juce::AffineTransform::scale(scale));
+    processor_.apvts.state.setProperty("uiScale", scale, nullptr);          // reopens at the same size
+}
+
+TubForgeMainView::TubForgeMainView(TubForgeAudioProcessor& p)
+    : processor_(p)
+{
+    setSize(TubForgeAudioProcessorEditor::kViewW, TubForgeAudioProcessorEditor::kViewH);
 
     addAndMakeVisible(diDropZone_);
     addAndMakeVisible(targetDropZone_);
@@ -414,6 +436,7 @@ TubForgeAudioProcessorEditor::TubForgeAudioProcessorEditor(TubForgeAudioProcesso
     addAndMakeVisible(loadPresetBtn_);
     addAndMakeVisible(loadCabBtn_);
     addAndMakeVisible(cabToggle_);
+    addAndMakeVisible(settingsRow_);
 
     presetBox_.setColour(juce::ComboBox::backgroundColourId, juce::Colour(0xff242b38));
     presetBox_.setColour(juce::ComboBox::textColourId, kTextPrimary);
@@ -516,6 +539,16 @@ TubForgeAudioProcessorEditor::TubForgeAudioProcessorEditor(TubForgeAudioProcesso
 
     addAndMakeVisible(gateTab_);
     addAndMakeVisible(rigTab_);
+    addAndMakeVisible(reverbTab_);
+    addAndMakeVisible(capturesTab_);
+    addAndMakeVisible(programBar_);
+    addChildComponent(reverbPanel_);
+    addChildComponent(capturesPanel_);
+    capturesPanel_.onRetrain = [this](const juce::String& name) { processor_.startRetrain(name); };
+    capturesPanel_.busyText = [this] {
+        return processor_.isCapturing() ? juce::String(juce::roundToInt(processor_.getCaptureProgress() * 100.0f)) + " %  " + processor_.getCaptureStatus()
+                                        : juce::String();
+    };
     addAndMakeVisible(tuner_);
     rigLabel_.setFont(juce::FontOptions(11.5f, juce::Font::bold));
     rigLabel_.setColour(juce::Label::textColourId, kAccentCyan);
@@ -531,38 +564,73 @@ TubForgeAudioProcessorEditor::TubForgeAudioProcessorEditor(TubForgeAudioProcesso
     gatePanel_.setOutName("AMP");
     rigTab_.setTooltip("The amp: capture, presets and knobs");
     gateTab_.setTooltip("Smart Gate: a 4-band noise gate on your DI, before the amp");
-    rigTab_.onClick = [this] { showGateTab(false); };
-    gateTab_.onClick = [this] { showGateTab(true); };
-    showGateTab(static_cast<bool>(processor_.apvts.state.getProperty("uiGateTab", false)));
+    capturesTab_.setTooltip("The amps the engine can pick from, your presets, and how to add your own captures");
+    rigTab_.onClick = [this] { showTab(kRigTab); };
+    gateTab_.onClick = [this] { showTab(kGateTab); };
+    capturesTab_.onClick = [this] { showTab(kCapturesTab); };
+    reverbTab_.setTooltip("Reverb: a room after the amp (off until you turn it on)");
+    reverbTab_.onClick = [this] { showTab(kReverbTab); };
+    showTab(static_cast<int>(processor_.apvts.state.getProperty("uiTab", static_cast<bool>(processor_.apvts.state.getProperty("uiGateTab", false)) ? 1 : 0)));
+
+    // update check: once a day at most, while this window is open, and only when the player has not turned it off
+    updatesBtn_.setColour(juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
+    updatesBtn_.setColour(juce::ComboBox::outlineColourId, juce::Colours::transparentBlack);
+    updatesBtn_.onClick = [this] {
+        auto panel = std::make_unique<tubforge::updates::UpdatesPanel>(JucePlugin_VersionString, [this] { refreshUpdatesButton(); });
+        juce::CallOutBox::launchAsynchronously(std::move(panel), updatesBtn_.getScreenBounds(), nullptr);
+    };
+    addAndMakeVisible(updatesBtn_);
+    if (tubforge::updates::claimCheckIfDue())
+        updateFetch_.startThread(juce::Thread::Priority::low);
+    refreshUpdatesButton();
 
     timerCallback();
     startTimerHz(20);
 }
 
-void TubForgeAudioProcessorEditor::showGateTab(bool gate)
+void TubForgeMainView::refreshUpdatesButton()
 {
+    namespace up = tubforge::updates;
+    const auto latest = up::availableVersion(JucePlugin_VersionString);
+    const bool news = latest.isNotEmpty() && !up::isDismissed(latest);
+    updatesBtn_.setButtonText(news ? "Update " + latest : (up::isEnabled() ? "Updates" : "Updates off"));
+    updatesBtn_.setColour(juce::TextButton::textColourOffId, news ? kAccentOrange : kTextMuted);
+    updatesBtn_.setTooltip(news ? "TubeForge " + latest + " is available: click to see it (nothing is downloaded)"
+                                : "Update check: once a day, can be turned off");
+}
+
+void TubForgeMainView::showTab(int tab)
+{
+    tab = juce::jlimit(0, 3, tab);
+    const bool gate = tab != kRigTab;              // the Rig page is hidden
     gateShown_ = gate;
-    processor_.apvts.state.setProperty("uiGateTab", gate, nullptr);       // reopens on the same tab
+    processor_.apvts.state.setProperty("uiTab", tab, nullptr);          // reopens on the same tab
     for (auto* c : getChildren())
-        if (c != &rigTab_ && c != &gateTab_ && c != &gatePanel_ && c != &tuner_ && c != &tooltipWindow_ && c != &clearDiBtn_)
+        if (c != &rigTab_ && c != &gateTab_ && c != &capturesTab_ && c != &reverbTab_ && c != &gatePanel_
+            && c != &capturesPanel_ && c != &reverbPanel_ && c != &programBar_ && c != &updatesBtn_
+            && c != &tuner_ && c != &tooltipWindow_ && c != &clearDiBtn_)
             c->setVisible(!gate);
     clearDiBtn_.setVisible(!gate && lastDiSec_ > 0.0 && !processor_.isRecordingDi());
-    gatePanel_.setVisible(gate);
+    gatePanel_.setVisible(tab == kGateTab);
+    capturesPanel_.setVisible(tab == kCapturesTab);
+    reverbPanel_.setVisible(tab == kReverbTab);
     auto style = [](juce::TextButton& b, bool on) {
         b.setColour(juce::TextButton::buttonColourId, on ? kAccentOrange : juce::Colour(0xff242b38));
         b.setColour(juce::TextButton::textColourOffId, on ? kBgDark : kTextMuted);
     };
-    style(rigTab_, !gate);
-    style(gateTab_, gate);
+    style(rigTab_, tab == kRigTab);
+    style(gateTab_, tab == kGateTab);
+    style(capturesTab_, tab == kCapturesTab);
+    style(reverbTab_, tab == kReverbTab);
     repaint();
 }
 
-TubForgeAudioProcessorEditor::~TubForgeAudioProcessorEditor()
+TubForgeMainView::~TubForgeMainView()
 {
     stopTimer();
 }
 
-void TubForgeAudioProcessorEditor::setupKnob(
+void TubForgeMainView::setupKnob(
     juce::Slider& slider, juce::Label& label, const juce::String& name,
     const juce::String& paramId,
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>& att)
@@ -586,7 +654,7 @@ void TubForgeAudioProcessorEditor::setupKnob(
         processor_.apvts, paramId, slider);
 }
 
-void TubForgeAudioProcessorEditor::browseForFile(bool isDi)
+void TubForgeMainView::browseForFile(bool isDi)
 {
     fileChooser_ = std::make_unique<juce::FileChooser>(
         isDi ? "Select DI Guitar WAV" : "Select Target Song or Amp WAV",
@@ -605,7 +673,7 @@ void TubForgeAudioProcessorEditor::browseForFile(bool isDi)
         });
 }
 
-void TubForgeAudioProcessorEditor::refreshPresetList()
+void TubForgeMainView::refreshPresetList()
 {
     const auto names = TubForgeAudioProcessor::listPresetNames();
     const auto current = processor_.getCurrentPresetName();
@@ -621,7 +689,7 @@ void TubForgeAudioProcessorEditor::refreshPresetList()
         presetBox_.setSelectedItemIndex(want, juce::dontSendNotification);
 }
 
-void TubForgeAudioProcessorEditor::timerCallback()
+void TubForgeMainView::timerCallback()
 {
     processor_.freeRetiredPreviews();
     bool refreshProfile = false;
@@ -630,6 +698,10 @@ void TubForgeAudioProcessorEditor::timerCallback()
         presetRefreshCountdown_ = 20;
         refreshPresetList();
         refreshProfile = true;
+        if (updateFetchWasRunning_ && !updateFetch_.isThreadRunning())
+            refreshUpdatesButton();                  // the day's check has just finished
+        updateFetchWasRunning_ = updateFetch_.isThreadRunning();
+        programBar_.refresh();
     }
     diDropZone_.setSubtitle(processor_.getDiLabel());
     diDropZone_.setLoaded(processor_.hasDiLoaded());
@@ -709,19 +781,21 @@ void TubForgeAudioProcessorEditor::timerCallback()
         }
     }
     repaint(0, 0, getWidth(), 54);              // meters
-    repaint(16, 300, getWidth() - 32, 30);      // status line
+    repaint(16, 300 + kBodyY, getWidth() - 32, 30);      // status line
 }
 
-void TubForgeAudioProcessorEditor::paint(juce::Graphics& g)
+void TubForgeMainView::paint(juce::Graphics& g)
 {
     g.fillAll(kBgDark);
 
     // Header bar
-    auto header = getLocalBounds().removeFromTop(54);
+    auto header = getLocalBounds().removeFromTop(kHeaderH);
     g.setColour(kPanelBg);
     g.fillRect(header);
     g.setColour(kBorderCol);
-    g.drawHorizontalLine(53, 0.0f, static_cast<float>(getWidth()));
+    g.drawHorizontalLine(kHeaderH - 1, 0.0f, static_cast<float>(getWidth()));
+    g.setColour(kBorderCol.withAlpha(0.5f));
+    g.drawHorizontalLine(54, 16.0f, static_cast<float>(getWidth() - 16));      // the program row and the tabs below
 
     g.setColour(kAccentOrange);
     g.setFont(juce::FontOptions(20.0f, juce::Font::bold));
@@ -745,9 +819,9 @@ void TubForgeAudioProcessorEditor::paint(juce::Graphics& g)
         g.drawText(lbl, 488, y - 2, 28, 12, juce::Justification::left);
         const float norm = juce::jlimit(0.0f, 1.0f, (db + 60.0f) / 60.0f);
         g.setColour(juce::Colour(0xff0d1015));
-        g.fillRoundedRectangle(518.0f, static_cast<float>(y), 118.0f, 8.0f, 3.0f);
+        g.fillRoundedRectangle(518.0f, static_cast<float>(y), 96.0f, 8.0f, 3.0f);
         g.setColour(norm > 0.9f ? juce::Colours::red : kAccentCyan);
-        g.fillRoundedRectangle(518.0f, static_cast<float>(y), 118.0f * norm, 8.0f, 3.0f);
+        g.fillRoundedRectangle(518.0f, static_cast<float>(y), 96.0f * norm, 8.0f, 3.0f);
     };
     drawMeter("IN", inMeterDb_, 14);
     drawMeter("OUT", outMeterDb_, 32);
@@ -755,7 +829,7 @@ void TubForgeAudioProcessorEditor::paint(juce::Graphics& g)
     if (gateShown_) return;                  // the Gate tab paints itself
 
     // Status & progress bar
-    auto statusRect = juce::Rectangle<int>(16, 302, getWidth() - 32, 26);
+    auto statusRect = juce::Rectangle<int>(16, 302 + kBodyY, getWidth() - 32, 26);
     g.setColour(kPanelBg);
     g.fillRoundedRectangle(statusRect.toFloat(), 5.0f);
     if (captureProgress_ > 0.01f && captureProgress_ < 0.999f)
@@ -769,60 +843,72 @@ void TubForgeAudioProcessorEditor::paint(juce::Graphics& g)
 
     // the capture controls (left) and the presets (right) are two things: a thin divider between them
     g.setColour(kBorderCol);
-    g.fillRect(477, 264, 1, 28);
+    g.fillRect(477, 264 + kBodyY, 1, 28);
 
     // Amp section panel background
-    auto ampPanel = juce::Rectangle<int>(16, 526, getWidth() - 32, 150);
+    auto ampPanel = juce::Rectangle<int>(16, 526 + kBodyY, getWidth() - 32, 150);
     g.setColour(kPanelBg);
     g.fillRoundedRectangle(ampPanel.toFloat(), 8.0f);
     g.setColour(kBorderCol);
     g.drawRoundedRectangle(ampPanel.toFloat(), 8.0f, 1.0f);
 }
 
-void TubForgeAudioProcessorEditor::resized()
+void TubForgeMainView::resized()
 {
     // Header buttons
     tuner_.setBounds(250, 5, 220, 44);
-    gateTab_.setBounds(getWidth() - 220, 11, 98, 32);         // gate before the rig, the order of the signal
-    rigTab_.setBounds(getWidth() - 114, 11, 98, 32);
-    gatePanel_.setBounds(0, 54, getWidth(), getHeight() - 54);
+    updatesBtn_.setBounds(128, 31, 116, 18);                  // right of "v0.1.11 · 48.0 kHz"
+    // second row: the program at the left, the tabs at the right in the order of the signal
+    programBar_.setBounds(18, 60, 420, 26);
+    {
+        int x = getWidth() - 16;
+        for (auto [b, w] : { std::pair<juce::TextButton*, int> { &capturesTab_, 88 }, { &reverbTab_, 76 }, { &rigTab_, 60 }, { &gateTab_, 64 } })
+        {
+            x -= w;
+            b->setBounds(x, 59, w, 28);
+            x -= 6;
+        }
+    }
+    for (auto* panel : { static_cast<juce::Component*>(&capturesPanel_), static_cast<juce::Component*>(&gatePanel_),
+                         static_cast<juce::Component*>(&reverbPanel_) })
+        panel->setBounds(0, kHeaderH, getWidth(), getHeight() - kHeaderH);
 
     // Drop zones row; the play buttons (and the DI's remove button) sit at the right end of each zone
     const int halfW = (getWidth() - 48) / 2;
-    diDropZone_.setBounds(16, 64, halfW, 74);
-    targetDropZone_.setBounds(32 + halfW, 64, halfW, 74);
+    diDropZone_.setBounds(16, 64 + kBodyY, halfW, 74);
+    targetDropZone_.setBounds(32 + halfW, 64 + kBodyY, halfW, 74);
     diPlayBtn_.setBounds(diDropZone_.getRight() - 12 - 32, diDropZone_.getY() + 21, 32, 32);
     clearDiBtn_.setBounds(diPlayBtn_.getX() - 8 - 28, diDropZone_.getY() + 23, 28, 28);
     songPlayBtn_.setBounds(targetDropZone_.getRight() - 12 - 32, targetDropZone_.getY() + 21, 32, 32);
 
     // Row 1 under drop zones: file browsing & live DI rec
-    browseDiBtn_.setBounds(16, 144, 110, 28);
-    recordDiBtn_.setBounds(132, 144, 130, 28);
-    browseTargetBtn_.setBounds(32 + halfW, 144, 130, 28);
-    targetModeBox_.setBounds(168 + halfW, 144, halfW - 136, 28);
+    browseDiBtn_.setBounds(16, 144 + kBodyY, 110, 28);
+    recordDiBtn_.setBounds(132, 144 + kBodyY, 130, 28);
+    browseTargetBtn_.setBounds(32 + halfW, 144 + kBodyY, 130, 28);
+    targetModeBox_.setBounds(168 + halfW, 144 + kBodyY, halfW - 136, 28);
 
     // the whole song, with the part that is captured
-    songStrip_.setBounds(16, 180, getWidth() - 32, 74);
+    songStrip_.setBounds(16, 180 + kBodyY, getWidth() - 32, 74);
 
     // Row 2: Capture Engine selector + big CAPTURE TONE button + presets
-    engineModeBox_.setBounds(16, 262, 250, 32);
-    captureBtn_.setBounds(274, 262, 200, 32);
-    presetBox_.setBounds(482, 262, 250, 32);
-    loadPresetBtn_.setBounds(740, 262, 58, 32);
-    savePresetBtn_.setBounds(806, 262, 58, 32);
+    engineModeBox_.setBounds(16, 262 + kBodyY, 250, 32);
+    captureBtn_.setBounds(274, 262 + kBodyY, 200, 32);
+    presetBox_.setBounds(482, 262 + kBodyY, 250, 32);
+    loadPresetBtn_.setBounds(740, 262 + kBodyY, 58, 32);
+    savePresetBtn_.setBounds(806, 262 + kBodyY, 58, 32);
 
     // status line: the status at the left, the amp and cab at the right
     {
         const int w = juce::jlimit(120, 470, juce::roundToInt(juce::GlyphArrangement::getStringWidth(
                           juce::Font(juce::FontOptions(11.5f, juce::Font::bold)), rigLabel_.getText())) + 16);
-        rigLabel_.setBounds(getWidth() - 16 - w - 4, 302, w, 26);
+        rigLabel_.setBounds(getWidth() - 16 - w - 4, 302 + kBodyY, w, 26);
     }
 
     // Spectrum display
-    spectrumDisplay_.setBounds(16, 336, getWidth() - 32, 182);
+    spectrumDisplay_.setBounds(16, 336 + kBodyY, getWidth() - 32, 182);
 
     // 9 Amp Knobs + Cab IR controls
-    const int top = 526;
+    const int top = 526 + kBodyY;
     const int knobY = top + 24;
     const int knobW = 82;
     const int knobH = 88;
@@ -846,5 +932,6 @@ void TubForgeAudioProcessorEditor::resized()
     placeKnob(8, outputKnob_, outputLbl_);
 
     cabToggle_.setBounds(getWidth() - 210, top + 118, 82, 24);
+    settingsRow_.setBounds(24, top + 116, 430, 26);
     loadCabBtn_.setBounds(getWidth() - 122, top + 116, 98, 26);
 }

@@ -55,16 +55,6 @@ def active_frames(P, floor_db=35.0):
     return e > (np.percentile(e, 95) - floor_db)
 
 
-def global_lag(a, b, sr, max_ms=200):
-    """Samples by which b lags a (log-envelope cross-correlation)."""
-    hop = 64
-    ea = np.log(np.sqrt(signal.convolve(a ** 2, np.ones(hop) / hop, "same"))[::hop] + 1e-4)
-    eb = np.log(np.sqrt(signal.convolve(b ** 2, np.ones(hop) / hop, "same"))[::hop] + 1e-4)
-    n = min(len(ea), len(eb)); ea = ea[:n] - ea[:n].mean(); eb = eb[:n] - eb[:n].mean()
-    m = int(max_ms / 1000 * sr / hop)
-    c = signal.correlate(eb, ea, "full")[n - 1 - m:n + m]
-    return (int(np.argmax(c)) - m) * hop
-
 
 def shift(x, lag):
     if lag == 0:
@@ -223,9 +213,6 @@ class TrustedTarget:
         """Correction (dB) to ADD to the plain stem spectrum at `freqs` (0 below ~3 kHz)."""
         lf = np.log(np.maximum(np.asarray(freqs, dtype=np.float64), 1.0))
         return np.interp(lf, np.log(self.bias_centres), self.bias_db_band)
-        log(f"[Trust mask] observable up to {self.observable_hz:.0f} Hz | same-notes share {self.same_notes_share * 100:.0f}% "
-            f"| global lag {self.lag0 / sr * 1000:.0f} ms | coverage by third-octave 80 Hz.. : "
-            + " ".join(f"{c * 100:.0f}" for c in self.coverage))
 
     # -- curves on this object's frequency grid: (target dB, prediction dB), prediction = any amp render of the DI
     def curves(self, pred, mode, start_sample=0):

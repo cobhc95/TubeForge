@@ -56,10 +56,6 @@ HF_MAX_DB = 12.0
 HOP = 128
 
 
-def _env_sq(x, sr, tau):
-    a = math.exp(-1.0 / (tau * sr))
-    return np.maximum(0.0, lfilter([1.0 - a], [1.0, -a], np.asarray(x, np.float64) ** 2))
-
 
 def control(di, sr, span_db=9.0, body=True):
     """c(t) in [-1, 1] from the dry DI.  Silence gives 0 (no action).
@@ -91,15 +87,6 @@ def control(di, sr, span_db=9.0, body=True):
     a = math.exp(-1.0 / (0.003 * sr))
     return lfilter([1.0 - a], [1.0, -a], c)
 
-
-def shelf_high(x, sr, fc):
-    """h = x - LP1(x), LP1 = bilinear one-pole low-pass at fc (Astra #96).  y = x + (g - 1) * h is then a first-order shelf
-    whose magnitude runs monotonically from 1 (at DC) to g (at Nyquist): no crossover notch is possible, and g = 1 is
-    exactly the input."""
-    k = math.tan(math.pi * min(fc, sr * 0.45) / sr)
-    b0 = k / (1.0 + k); a1 = (k - 1.0) / (k + 1.0)
-    x = np.asarray(x, np.float64)
-    return x - lfilter([b0, b0], [1.0, a1], x)
 
 
 def _lp1(x, sr, fc):
@@ -244,11 +231,6 @@ def _dip(e, act, sr):
     k = int(0.15 * sr / HOP)
     return float(np.median((ndimage.maximum_filter1d(e, k) - ndimage.minimum_filter1d(e, k))[act]))
 
-
-def _mod(e, act, sr):   # used by bench only
-    e = np.maximum(e, np.percentile(e[act], 95) - 60)
-    sos = signal.butter(2, [4, 16], "bandpass", fs=sr / HOP, output="sos")
-    return float(np.sqrt(np.mean(signal.sosfiltfilt(sos, e)[act] ** 2)))
 
 
 def fit(wet, di, ref, sr, same_mask=None, log=print, fc=SHELF_HZ, bias_db=STEM_DIP_BIAS_DB, top=TOP_HZ):

@@ -4,7 +4,6 @@
 #include <array>
 #include <atomic>
 #include <cmath>
-#include <limits>
 
 namespace tubforge
 {
@@ -17,7 +16,7 @@ namespace tubforge
 // 2. Noise.  Each band's steady level is watched; the quietest it has been over the last 8 seconds is its noise
 //    floor (hum in the lows, hiss in the highs).  Or "Learn": 2 seconds of the player not playing, averaged.
 // 3. Expand.  A band below (noise + threshold) is turned down along a smooth S-curve: open at the threshold, the
-//    full depth at the noise floor.  Opens in about 0.5 ms, holds 30 ms, closes with the release time.
+//    full depth at the noise floor.  Opens in about 0.5 ms, holds a third of the release time (5-30 ms), closes with the release time.
 // 4. Even out.  Each band is pulled toward the most open band (evenness 100% = one ordinary gate: no tone change).
 // 5. Tone match.  While the guitar plays, the long-term level of each band coming out is compared with what came
 //    in minus the noise.  A band the gate thinned (usually the highs as a note dies away) is given that back, up to
@@ -44,10 +43,13 @@ public:
         bool on = false;
         float thresholdDb = 6.0f;     // how far above the noise floor a band has to be to stay open
         float depthDb = 30.0f;        // the most a band is turned down
-        float releaseMs = 90.0f;
+        float releaseMs = 20.0f;
         float evenness = 0.5f;        // 0..1
         bool toneMatch = true;
         bool autoNoise = true;        // follow the noise floor; off = use the learned one
+        std::array<float, kBands> bandAdjDb {};    // set by hand: each band's threshold moved up or down from the automatic one
+        float playRangeDb = 24.0f;    // anything this far under what was just played counts as noise (gate = peak - range + threshold);
+                                      // 24 dB makes a high-gain rig's chord endings decay like the player's own amp sim
     };
 
     // read by the window (any thread)
@@ -80,14 +82,13 @@ public:
         for (int k = 0; k < kBands; ++k) aRelease_[k] = std::exp(-1.0 / (rel[k] * sr_));
         aSlow_ = std::exp(-1.0 / (0.015 * sr_));             // quick enough to reach the noise in a short gap of a tight riff
         gOpen_ = static_cast<float>(std::exp(-tick / 0.0005));
-        holdTicks_ = static_cast<int>(std::lround(0.030 / tick));
         aTone_ = static_cast<float>(std::exp(-tick / 2.0));
         aRef_ = static_cast<float>(std::exp(-tick / 0.3));
         subLen_ = static_cast<int>(std::lround(1.0 / tick));
         warmTicks_ = static_cast<int>(std::lround(0.2 / tick));
         riseDbPerTick_ = static_cast<float>(1.5 * tick);
         learnLen_ = static_cast<int>(std::lround(2.0 / tick));
-        tickSec_ = static_cast<float>(tick);
+        peakFallPerTick_ = static_cast<float>(8.0 * tick);
         setParams(params_);
         reset();
     }
@@ -101,6 +102,7 @@ public:
         tonePin_.fill(0.0f); tonePout_.fill(0.0f); toneDb_.fill(0.0f);
         floor_.fill(kNoiseMinDb);
         noiseRef_.fill(kNoiseMinDb);
+        peak_.fill(-200.0f);
         curMin_.fill(1e9f);
         for (auto& r : ring_) r.fill(1e9f);
         ringPos_ = 0; ringFilled_ = 0; subCount_ = 0; ticks_ = 0; pos_ = 0;
@@ -108,12 +110,16 @@ public:
         learning_.store(false);
     }
 
+    void setPlayRangeOverride(float db) noexcept { rangeOverride_ = db; }      // bench experiments
     void setParams(const Params& p) noexcept
     {
         params_ = p;
-        params_.depthDb = std::clamp(p.depthDb, 1.0f, 80.0f);
+        params_.depthDb = std::clamp(p.depthDb, 1.0f, 90.0f);
+        if (rangeOverride_ > 0.0f) params_.playRangeDb = rangeOverride_;
         params_.evenness = std::clamp(p.evenness, 0.0f, 1.0f);
         gRelease_ = static_cast<float>(std::exp(-(kTick / sr_) / (std::max(5.0f, p.releaseMs) * 0.001)));
+        // hold: a third of the release (5-30 ms; 6.7 ms at the default 20 ms), so a mute burst is not held open
+        holdTicks_ = static_cast<int>(std::lround(std::clamp(p.releaseMs / 3.0f, 5.0f, 30.0f) * 0.001 * sr_ / kTick));
     }
 
     // Learn: the next 2 seconds are taken as noise (the player stops playing)
@@ -131,6 +137,16 @@ public:
     {
         for (int k = 0; k < kBands; ++k) learned_[k].store(std::max(kNoiseMinDb, a[k]));
         learnedValid_.store(valid);
+    }
+
+    // The gate's current opening as one gain (the most open band), for closing an amp's output in step with the DI:
+    // a high-gain amp turns a DI that is already 30 dB down into full-level hash, so gating only its input is not enough.
+    float openGain() const noexcept
+    {
+        if (unity_) return 1.0f;
+        float m = 0.0f;
+        for (int k = 1; k < kBands; ++k) m = std::max(m, cur_[k]);     // the lows are high-passed before most amps
+        return std::min(1.0f, m);
     }
 
     // one mono sample
@@ -231,7 +247,7 @@ private:
             learnLeft_ = learnLen_; learnAcc_.fill(0.0); learnN_ = 0;
         }
 
-        std::array<float, kBands> lvl {}, noise {}, over {};
+        std::array<float, kBands> lvl {}, noise {}, over {}, thr {};
         bool learnedNow = learnedValid_.load(std::memory_order_relaxed);
         for (int k = 0; k < kBands; ++k)
         {
@@ -258,7 +274,15 @@ private:
 
             if (learnLeft_ > 0) learnAcc_[k] += lvl[k];
             noise[k] = (P.autoNoise || !learnedNow) ? noiseRef_[k] : learned_[k].load(std::memory_order_relaxed);
-            over[k] = lvl[k] - (noise[k] + std::max(3.0f, P.thresholdDb));
+
+            // A DI's gaps are not all equally quiet (hand on or off the strings, hum that comes and goes), so the
+            // quietest gap alone puts the floor too low and the noisier gaps keep the gate open.  As with a gate set
+            // by hand on a high-gain rig, anything more than playRangeDb under what was just played counts as noise
+            // too.  The recent peak falls 8 dB/s, so after a long pause the floor estimate above takes over again.
+            peak_[k] = std::max(lvl[k], peak_[k] - peakFallPerTick_);
+            noise[k] = std::max(noise[k], peak_[k] - P.playRangeDb);
+            thr[k] = std::max(3.0f, P.thresholdDb + P.bandAdjDb[k]);      // how far above its noise this band opens
+            over[k] = lvl[k] - (noise[k] + thr[k]);
         }
         if (ticks_ > warmTicks_ && ++subCount_ >= subLen_)
         {
@@ -283,13 +307,12 @@ private:
         // expander per band: open at and above the threshold, the full depth at the noise and below, a smooth
         // S-curve in between.  A band only opens up again when it crosses its threshold (or, with evenness, when
         // another band does): the hiss wandering about under the threshold never opens anything.
-        const float span = std::max(3.0f, P.thresholdDb);
         std::array<float, kBands> gt {};
         float gmax = -1e9f;
         bool signal = false, anyOver = false;
         for (int k = 0; k < kBands; ++k)
         {
-            const float x = std::clamp(-over[k] / span, 0.0f, 1.0f);
+            const float x = std::clamp(-over[k] / thr[k], 0.0f, 1.0f);
             gt[k] = -P.depthDb * x * x * (3.0f - 2.0f * x);
             gmax = std::max(gmax, gt[k]);
             anyOver = anyOver || over[k] >= 0.0f;
@@ -347,7 +370,7 @@ private:
             {
                 meters.levelDb[k].store(lvl[k], std::memory_order_relaxed);
                 meters.noiseDb[k].store(noise[k], std::memory_order_relaxed);
-                meters.thresholdDb[k].store(noise[k] + std::max(3.0f, P.thresholdDb), std::memory_order_relaxed);
+                meters.thresholdDb[k].store(noise[k] + thr[k], std::memory_order_relaxed);
                 meters.gainDb[k].store(fin[k], std::memory_order_relaxed);
                 meters.toneDb[k].store(P.on ? toneDb_[k] * openness : 0.0f, std::memory_order_relaxed);
             }
@@ -362,10 +385,13 @@ private:
     double aAttack_ = 0.9, aSlow_ = 0.999;
     std::array<double, kBands> aRelease_ {};
     std::array<double, kBands> env_ {}, slow_ {};
-    float aRef_ = 0.999f, gOpen_ = 0.5f, gRelease_ = 0.99f, aTone_ = 0.999f, riseDbPerTick_ = 0.001f, tickSec_ = 0.0004f;
+    float aRef_ = 0.999f, gOpen_ = 0.5f, gRelease_ = 0.99f, aTone_ = 0.999f, riseDbPerTick_ = 0.001f;
     int holdTicks_ = 80, subLen_ = 1000, warmTicks_ = 500, learnLen_ = 5000;
     std::array<float, kBands> gDb_ {}, cur_ {}, step_ {}, target_ {}, tonePin_ {}, tonePout_ {}, toneDb_ {}, floor_ {}, noiseRef_ {}, curMin_ {};
     std::array<int, kBands> hold_ {};
+    std::array<float, kBands> peak_ {};
+    float peakFallPerTick_ = 0.003f;
+    float rangeOverride_ = -1.0f;
     std::array<std::array<float, kRing>, kBands> ring_ {};
     int ringPos_ = 0, ringFilled_ = 0, subCount_ = 0, pos_ = 0;
     long long ticks_ = 0;

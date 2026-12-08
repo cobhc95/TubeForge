@@ -1,4 +1,4 @@
-# TubeForge
+﻿# TubeForge
 
 **Capture the guitar tone of a finished song, then play through it.**
 
@@ -8,32 +8,70 @@ TubeForge is a VST3 amp plugin for Windows. You give it a recording of your own 
 
 ## What it does
 
-1. **Your DI.** Load a recording of your clean guitar playing the riff (or record it straight into the plugin with REC DI). The play button lets you hear it through the current rig, and the × removes it.
+1. **Your DI.** Load a recording of your clean guitar playing the riff (or record it straight into the plugin with REC DI). The play button lets you hear it through the current rig, and the Ã— removes it.
 2. **The song.** Load the mixed song (wav, mp3, flac). TubeForge finds where your riff is in the song and selects that part (15 to 45 seconds). Drag the edges or the whole part to choose another one; the play button plays the selected part.
-3. **Capture tone.** The guitar of the selected part is separated with BS-RoFormer, the closest amp is chosen from a bank of community [NAM](https://github.com/sdatkinson/neural-amp-modeler) captures, and the cabinet and tone are matched to the record. The graph shows the record (orange) against your capture (blue) with a match percentage.
+3. **Capture tone.** The guitar of the selected part is separated with BS-RoFormer, the closest amp is chosen from a bank of community [NAM](https://github.com/sdatkinson/neural-amp-modeler) captures (how clearly it plays chords counts too, see Chords and top end), and the cabinet and tone are matched to the record. The graph shows the record (orange) against your capture (blue) with a match percentage.
 4. **Play.** Every capture is saved as a preset under `Documents\TubeForge\Presets`. Two stock presets come with it (Killswitch Engage, *Atonement*; Bullet For My Valentine, *Scream Aim Fire*). Nine knobs (input, amp gate, gain, tight, bass, mid, treble, presence, output) adjust it.
 
 ![Song part and match graph](docs/screenshots/song-part-and-match.png)
 
 Capture engines:
 
-- **Pro NAM + RoFormer** (default): guitar separation plus real amp models. On the PC it was developed on (with a Radeon GPU), a capture takes about 4 minutes when the guitar has to be separated from a full mix and about 1.5 minutes for an isolated guitar track; older PCs take longer.
-- **Fast C++ Local DSP**: a built-in matcher, a few seconds, tone only.
+- **Pro NAM + RoFormer** (default): guitar separation plus real amp models. On the PC it was developed on (with a Radeon GPU), a capture took about 4 minutes when the guitar has to be separated from a full mix and about 1.5 minutes for an isolated guitar track; since 0.1.7 the clean-amp step (below) adds about 4.5 minutes to that, and at most about 5 on any PC; older PCs take longer. Measured with 0.1.9, guitar already separated: 5 min 45 s.
+- **Fast matcher**: a built-in matcher, a few seconds, tone only.
 
-The target menu tells the engine what the song is: **Auto Detect**, **Full Mix** (isolate the guitar first) or **Isolated Amp Track**.
+The song menu tells the engine what the song is: **auto detect**, **full mix** (isolate the guitar first) or **isolated amp track**. Both menus only affect the next capture; the sound you have loaded does not change.
+
+## Clean amp
+
+A high-gain amp amplifies whatever rides on a note (hiss, hum, the rounding of a 16-bit file) far more than the note itself, and turns it into hash under your playing. A gate cannot remove that, because the note is sounding. So after the amp is chosen, the capture engine retrains that amp's network on your DI:
+
+- **It ignores noise on its input.** A hiss or hum added to the DI may change its output as little as possible.
+- **It stays silent when nothing is played.** With only noise coming in, the amp itself is quiet; quiet and dying notes keep their sustain, because it tells them from noise by the waveform, not by level.
+- **It stays the same amp.** The training runs in rounds of rising strength. After each round the amp is measured with noise it was not trained on, and the round is kept only while the tone of loud notes, dying notes and soft playing is still within fractions of a dB of the original amp.
+- **The Smart Gate is relaxed to match.** The engine measures how the trained amp ends a chord by itself and stores a gate range in the capture: a noisy rig keeps the tight standard range, a quiet one gets a long range that leaves dying notes alone.
+
+The network keeps its size: no extra CPU and no latency in the plugin. Measured in the plugin on the development DI (a high-gain capture, gates off, hiss at the DI's own noise level): noise under loud chords 15 dB lower, under dying notes 16 dB lower, the amp's output on hiss alone from 11 dB to 67 dB under its loud level, and the match to the record unchanged (88.7% before, 88.8% after). With a 16-bit DI file: 11 dB lower under loud notes, 15 dB under dying ones.
+
+The step needs a GPU that DirectML can use to finish its training; on the CPU alone it stops at its time budget (about 5 minutes) with a weaker result, or keeps the original amp if the result does not pass its check. `--clean-amp 0` on the engine's command line switches it off.
+
+## Chords and top end
+
+Since 0.1.9 the engine also looks after what the match percentage does not show:
+
+- **Chord clarity in the amp choice.** Each candidate amp plays six test chords at your playing level through its matched cab, and the engine measures how far the chord's own harmonics stand above the mud between them. Among amps that match the record about equally, the clearer one wins; tone remains the main factor. The clean-amp training also keeps chords clear (and may lower the distortion of single notes by at most 3.5 dB for it), then gives the amp 3 dB more drive.
+- **A steadier cab in the lows.** If your DI does not play the record's notes, the cab is matched no finer than 1/3 octave below 300 Hz. A finer match there writes the difference between the two sets of notes into the cab as peaks and notches.
+- **Top closed where it is only fizz.** Above 5 to 6 kHz the engine compares how much of the record's guitar is real harmonics with how much of the capture's is, and closes the cab's top by the difference (4 dB on the development song).
+- **Cab resolution.** The matched cab follows the record in steps of 1/24 octave (`--cab-smooth 24`), which keeps a speaker's narrow resonances. On the test song it raised the match from 96.0 % to 97.1 % against 1/12 octave; a real cab response with a gentle correction (`--real-cab`) scored lower (92.3 %).
+- **What the match percentage counts.** Every difference from 80 Hz to 4.5 kHz. From there to 7.5 kHz only what the capture has more than the record: the engine closes the top on purpose, and a cut puts nothing wrong into the sound, while an addition does.
+- **Notes and floor.** A band can reach the record's level with fewer notes and more noise-like floor between them. Every capture reports, for 1.5 to 6 kHz, how far its notes fall short of the record's and how much floor it adds (`topParts` in the preset, and in the engine's log).
 
 ## Smart Gate
 
-A 4-band noise gate for your DI. It is on TubeForge's **Gate** tab (before the amp, off until you switch it on) and comes as a plugin of its own, **TubeForge Gate**, for use in front of any other amp.
+A 4-band noise gate for your DI. It is on TubeForge's **Gate** tab (before the amp; off in a new TubeForge, since the trained amps are quiet by themselves; turn it on for a noisy rig) and comes as a plugin of its own, **TubeForge Gate**, for use in front of any other amp.
 
 ![Smart Gate](docs/screenshots/smart-gate.png)
 
 - It splits the guitar into lows, low mids, high mids and highs, and finds the noise of each band by itself: the hum in the lows, the hiss in the highs. Or stop playing and press **Learn noise** to measure it.
 - A band is turned down when it falls toward its noise. A band you are playing in stays exactly as it was: while you play, the output is your input, bit for bit.
+- **Threshold** (up to +60 dB over the noise; +10 dB to start), **depth** (up to 90 dB), **release** (60 ms to start, so pinch harmonics fade out instead of being cut off). Drag a band's orange threshold line to set that band by hand; double-click it to go back to automatic.
 - **Evenness** keeps the bands together (100% = one ordinary gate). **Tone match** gives a band back what the gate took from the guitar, never more than came in.
 - Zero latency, about 0.1% of one CPU core.
 
 On a real DI with hum and hiss added (bench: `TubForgeBench --gate-test`), the noise in the gaps went down by 12 dB on the DI and by 17 dB after a high-gain capture, and the tone while playing was unchanged.
+
+## Reverb
+
+A room after the amp, on the **Reverb** tab. It's off in a new TubeForge and uses no CPU until you turn it on; it's independent of the amp, so changing the amp or its preset leaves it as it is.
+
+- **Four rooms:** Room, Studio, Hall and Stadium. Each is a synthetic room model, not a recording: early reflections from the room's walls (an image-source model heard through two angled microphones), then a dense tail that dies away at its own rate in each octave, like a real room with air and soft surfaces.
+- **Controls:** mix, decay (0.2 to 12 s), size, pre-delay, damping, bass decay, low cut and high cut (on the reverb only), width and early reflections. A graph shows the room's decay and how long each octave rings.
+- **Presets:** 11 stock rooms (Small Room to Ambient Wash) in `Documents\TubeForge\Reverb Presets`, plus your own.
+- **How it's heard:** a zero-latency convolution that crossfades to the new room when you change a setting (the room is rebuilt in the background in 40 to 370 ms). About 3.5 % of one CPU core while on (bench: `TubForgeBench --reverb-test`).
+
+## Programs
+
+The **Program** bar under the title saves the whole of TubeForge as one preset: the gate, the amp and its knobs, the reverb and the learned noise. Programs are kept in `Documents\TubeForge\Programs`, for every project. They're separate from the amp presets on the Rig tab: picking an amp preset changes the amp only.
 
 ## Tuner
 
@@ -41,38 +79,64 @@ A small tuner sits in TubeForge's header and is there on every tab: the note, a 
 
 ![Tuner settings](docs/screenshots/tuner-settings.png)
 
+## Captures
+
+TubeForge comes in two parts: the **brains** (the plugins and the capture engine) and the **Captures pack** (the 41 stock amp captures, the stock presets, their credits and licence). Both downloads include the pack; it is also a download of its own, so it can be updated separately. Your own captures live apart from both, so updates never touch them.
+
+![Captures tab](docs/screenshots/captures-tab.png)
+
+The **Captures** tab lists every amp the engine can pick from (stock and yours), flags files it cannot use and says why, and lists the presets.
+
+To add your own amp captures:
+
+1. Get NAM amp captures (`.nam` files), for example from [TONE3000](https://www.tone3000.com), or make your own. Use captures of the amp alone, without a cabinet: TubeForge matches the cabinet itself. WaveNet captures (most of them today) work; LSTM ones are listed as not usable.
+2. Put them in `Documents\TubeForge\Captures\My amps` (the tab's **Open folder** button opens it), or press **Add filesâ€¦**.
+3. Press **Refresh**. The next CAPTURE TONE tries them along with the stock amps and picks the closest.
+
+A preset keeps its amp inside it, so it still plays if you later remove the `.nam` file.
+
+## Retraining a capture
+
+Every capture keeps its **source** next to your presets, in `Documents\TubeForge\Capture Sources`: one `.tubsource` file with the DI you played, the part of the song that was matched and the guitar separated from it (about 10 MB). A preset says which engine version trained it; the Captures tab shows both.
+
+- **Retrain** (Captures tab): click a preset, press Retrain. Today's engine runs again on the kept source and saves the result beside the old preset as *name retrained*, so you can compare the two. The separation is not repeated.
+- **The source stays on your PC.** It holds a piece of the recording, so it is a separate file and is never inside a preset: share the preset, keep the source. To retrain on another PC, copy the `.tubsource` into that PC's `Capture Sources` folder.
+- **Older captures** have no source. `Tools/update_capture.py old.tubforge your_di.wav new.tubforge` gives the amp inside one today's training (noise, chords) and keeps the tone; the amp choice and the cab match cannot be redone without the song.
+
 ## Download
 
-Get both from the [Releases](../../releases) page. Windows 10 or 11, 64-bit, and a VST3 host (tested in REAPER).
+Get them from the [Releases](../../releases) page. Windows 10 or 11, 64-bit, and a VST3 host (tested in REAPER).
 
-| | Setup | Portable |
+Download two files into the same folder and run the setup. **Nothing is downloaded during setup**, so it also works on a computer with no internet.
+
+| File | What it holds | When you need it |
 |---|---|---|
-| File | `TubeForge-<version>-Setup.exe` | `TubeForge-<version>-Portable.zip` |
-| Installs to | `%LOCALAPPDATA%\Programs\Common\VST3\` (`TubeForge.vst3` and `TubeForge Gate.vst3`) and `%LOCALAPPDATA%\TubeForge Engine` | wherever you unzip it |
-| Admin rights | not needed | not needed |
-| Uninstall | `%LOCALAPPDATA%\TubeForge Engine\uninstall.ps1` | delete the folder |
+| `TubeForge-<version>-Setup.exe` | the plugins, the capture engine, the 41 stock amps and the stock presets (about 12 MB) | every version |
+| `TubeForge-Runtime-<n>.zip` | Python 3.12 with the engine's packages (PyTorch, audio-separator and others) and the guitar separation model | the first install, and when a new version needs a newer runtime (the setup tells you) |
 
-Both downloads are small. On first setup they fetch the engine from its original sources, about **2.5 GB, once**:
+- Installs to `%LOCALAPPDATA%\Programs\Common\VST3\` (`TubeForge.vst3` and `TubeForge Gate.vst3`) and `%LOCALAPPDATA%\TubeForge Engine`.
+- No admin rights needed.
+- To update, run the new setup. If you already have the runtime it needs, you don't need the runtime file again.
+- Uninstall: Windows Settings > Apps > Installed apps > TubeForge. Your captures in Documents are kept.
 
-- Python 3.12 ([python-build-standalone](https://github.com/astral-sh/python-build-standalone), checked against its published SHA-256)
-- the Python packages in [`installer/requirements.txt`](installer/requirements.txt) (PyTorch, audio-separator and others, from PyPI)
-- the community NAM amp captures from [pelennor2170/NAM_models](https://github.com/pelennor2170/NAM_models) (GPL-3.0)
-- the BS-RoFormer-SW separation model, downloaded by [audio-separator](https://github.com/nomadkaraoke/python-audio-separator)
-
-After that, captures run offline.
-
-**Portable:** unzip, double-click `Set up the engine.cmd` once, then add the folder to your DAW's VST3 paths (REAPER: Options > Preferences > Plug-ins > VST) and rescan. Keep `TubeForge.vst3` and the `TubeForge Engine` folder side by side.
+`TubeForge-Captures-<version>.zip` is the Captures pack on its own: unzip it into `%LOCALAPPDATA%\TubeForge Engine` to update the stock amps and presets.
 
 The downloads are not code-signed, so Windows SmartScreen may warn the first time ("More info" > "Run anyway").
 
 ## Good to know
 
-- **Your own amp captures:** put `.nam` files in `Models\User_NAMs` inside the engine folder (Setup: `%LOCALAPPDATA%\TubeForge Engine\Models\User_NAMs`; Portable: `TubeForge Engine\Models\User_NAMs`). The next capture tries them along with the built-in amps.
-- The engine and song menus next to CAPTURE TONE only affect the next capture; the sound you have loaded does not change.
+- **A new TubeForge** opens with the stock Killswitch Engage preset, ready to play. Projects you saved keep their own capture.
+- **The window resizes:** drag its corner or an edge. Everything scales together, and the size is kept with the project.
+- **Update check:** while the TubeForge window is open, at most once a day, it reads the version number of the latest release from GitHub. If there's a newer one, the header shows **Update x.y.z**. Clicking it opens the release page in your own browser; nothing is downloaded or installed. **Updates** in the header turns the check off (**Never check for updates**) or back on at any time. The setting is kept in `%APPDATA%\TubeForge\Updates.settings`.
+
+- The tuner, the Smart Gate and the AMP GATE knob (default -75 dB) work on every preset; their settings are not stored in a preset. A capture made with 0.1.7 or later does tell the Smart Gate how gentle it can be with that amp (see Clean amp); older captures and the stock presets use the standard range.
+- Captures made before 0.1.7 keep the amp they have. Capture again to get the clean amp.
 - Use a DI of the same riff as the part of the song you capture. If your DI plays different notes, TubeForge still matches the overall tone and says so in the status line.
 - A capture uses up to 45 seconds of your DI and the same length of the song.
-- With a GPU the amp renders use DirectML when available; otherwise everything runs on the CPU.
+- With a GPU the amp renders and the clean-amp training use DirectML when available; otherwise everything runs on the CPU.
 - Loaded presets play the same at any sample rate (tested at 44.1 and 48 kHz).
+- Captures made before 0.1.9 keep their amp choice, cab and top end. Capture again to get the chord and top-end steps.
+- Playing a capture takes about 3% of one CPU core (measured on a Ryzen 7 9700X at 44.1 and 48 kHz, 64- and 512-sample blocks) and adds no latency at 48 kHz (21 samples at 44.1 kHz, reported to the host). On a processor without AVX it is about 5.5%. Both paths give the same samples, bit for bit (`bench/null_check.py`).
 
 ## Build from source
 
@@ -82,13 +146,22 @@ Needs Visual Studio 2022 or newer (C++ workload) and CMake 3.22 or newer. JUCE 8
 cmake -S . -B build-release -DTUBFORGE_RELEASE=ON
 cmake --build build-release --config Release --target TubForge_VST3 TubeForgeGate_VST3
 powershell -ExecutionPolicy Bypass -File installer\build-release.ps1
+powershell -ExecutionPolicy Bypass -File installer\make-runtime-pack.ps1
 ```
 
-The last step writes the Setup and Portable downloads to `dist\`. The capture engine is in `Tools\tubforge_engine.py` (Python); the plugin runs it in the background and loads the preset it writes.
+The 41 stock amps are not in this repository; they come with the setup. Before building the setup, copy `Captures\Amps` from an installed TubeForge (`%LOCALAPPDATA%\TubeForge Engine\Captures\Amps`) into the repository.
+
+`build-release.ps1` writes the setup to `dist\`. `make-runtime-pack.ps1` writes `TubeForge-Runtime-<n>.zip` to `dist-runtime\`. Only rebuild the runtime pack when Python, `installer/requirements.txt` or the separation model change; when you do, raise the number in `installer/runtime-version.txt`. The capture engine is in `Tools\tubforge_engine.py` (Python); the plugin runs it in the background and loads the preset it writes.
 
 ## Licence
 
 TubeForge is released under the [GNU AGPL-3.0](LICENSE), as JUCE requires for open-source projects.
-Third-party parts keep their own licences: [JUCE](https://juce.com) (AGPL-3.0), the [NAM amp captures](https://github.com/pelennor2170/NAM_models) (GPL-3.0, made by the Neural Amp Modeler community), [Neural Amp Modeler](https://github.com/sdatkinson/neural-amp-modeler), [audio-separator](https://github.com/nomadkaraoke/python-audio-separator) and the BS-RoFormer models it downloads, and the Python packages listed in `installer/requirements.txt`. The two stock presets each contain one NAM amp capture from that collection (Bugera 6262 by Phillipe P; ENGL E530 by Tom C), under GPL-3.0; nothing else of these is bundled in the downloads, the setup fetches them from their sources.
+Third-party parts keep their own licences:
+
+- **Bundled:** the 41 stock amp captures in `Captures/Amps`, made by members of the Neural Amp Modeler community and collected in [pelennor2170/NAM_models](https://github.com/pelennor2170/NAM_models), under the GPL-3.0 (`Captures/COPYING.txt`; who made each one is in `Captures/CREDITS.txt`). The two stock presets each contain one of them, so they are GPL-3.0 too.
+- **Bundled in the runtime pack** (`TubeForge-Runtime-<n>.zip`): Python 3.12 ([python-build-standalone](https://github.com/astral-sh/python-build-standalone), PSF licence), the packages in `installer/requirements.txt` (each under its own licence, kept in its `*.dist-info` folder), [audio-separator](https://github.com/nomadkaraoke/python-audio-separator) (MIT) and the BS-RoFormer-SW guitar separation model (MIT).
+- [JUCE](https://juce.com) (AGPL-3.0) and [Neural Amp Modeler](https://github.com/sdatkinson/neural-amp-modeler).
+
+No cabinet IRs are used or shipped: the cabinet of every capture is computed from the record itself.
 
 Only capture songs you have the right to use.
