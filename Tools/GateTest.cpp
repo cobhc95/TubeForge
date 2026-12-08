@@ -390,8 +390,9 @@ int runSnapCaptures(int, char** argv)
     return 0;
 }
 
-// TubForgeBench --defaults-test: a new TubeForge has AMP GATE -75 dB and the Smart Gate on;
-// a project saved before the Smart Gate existed (no sgOn in its state) opens with the Smart Gate off
+// TubForgeBench --defaults-test: a new TubeForge has AMP GATE off (-90 dB), the Smart Gate off (threshold +10 dB,
+// release 60 ms) and the reverb off at the room as recorded; a project saved before the Smart Gate existed (no sgOn
+// in its state) opens with the Smart Gate off, and one saved with it on keeps it on
 int runDefaultsTest(int, char**)
 {
     bool ok = true;
@@ -399,8 +400,14 @@ int runDefaultsTest(int, char**)
     juce::MemoryBlock oldState;
     {
         auto pp = std::make_unique<TubForgeAudioProcessor>(); auto& p = *pp;
-        check(std::abs(p.apvts.getRawParameterValue("gateDb")->load() + 75.0f) < 0.01f, "new TubeForge: AMP GATE -75 dB");
-        check(p.apvts.getRawParameterValue("sgOn")->load() > 0.5f, "new TubeForge: Smart Gate on");
+        auto v = [&p](const char* id) { return p.apvts.getRawParameterValue(id)->load(); };
+        check(std::abs(v("gateDb") + 90.0f) < 0.01f, "new TubeForge: AMP GATE off (-90 dB)");
+        check(v("sgOn") < 0.5f, "new TubeForge: Smart Gate off");
+        check(std::abs(v("sgThreshold") - 10.0f) < 0.01f && std::abs(v("sgRelease") - 60.0f) < 0.01f, "new TubeForge: Smart Gate +10 dB, 60 ms");
+        check(v("rvOn") < 0.5f, "new TubeForge: reverb off");
+        check(std::abs(v("rvMix") - 15.0f) < 0.01f && std::abs(v("rvTime") - 100.0f) < 0.01f && std::abs(v("rvSize") - 50.0f) < 0.01f && v("rvPreDelay") < 0.01f
+                  && std::abs(v("rvHighDecay") - 100.0f) < 0.01f && std::abs(v("rvBass") - 100.0f) < 0.01f,
+              "new TubeForge: reverb at the room as recorded (decay 100 %, size 50 %, no pre-delay)");
         juce::MemoryBlock mb; p.getStateInformation(mb);
         auto xml = juce::AudioProcessor::getXmlFromBinary(mb.getData(), (int) mb.getSize());
         for (auto* c : xml->getChildIterator())
@@ -414,7 +421,8 @@ int runDefaultsTest(int, char**)
         check(p.apvts.getRawParameterValue("sgOn")->load() < 0.5f, "project from before the Smart Gate: Smart Gate stays off");
     }
     {
-        auto aa = std::make_unique<TubForgeAudioProcessor>(); juce::MemoryBlock mb; aa->getStateInformation(mb);
+        auto aa = std::make_unique<TubForgeAudioProcessor>(); aa->apvts.getParameter("sgOn")->setValueNotifyingHost(1.0f);
+        juce::MemoryBlock mb; aa->getStateInformation(mb);
         auto pp = std::make_unique<TubForgeAudioProcessor>(); auto& p = *pp; p.apvts.getParameter("sgOn")->setValueNotifyingHost(0.0f);
         p.setStateInformation(mb.getData(), (int) mb.getSize());
         check(p.apvts.getRawParameterValue("sgOn")->load() > 0.5f, "project saved with the Smart Gate on: it stays on");

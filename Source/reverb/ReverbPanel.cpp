@@ -4,23 +4,23 @@ namespace tubforge::reverb
 {
 namespace
 {
-const juce::Colour kPanel   { 0xff1a1e26 };
-const juce::Colour kBorder  { 0xff2c3342 };
+const juce::Colour kPanel   { 0xff141416 };
+const juce::Colour kBorder  { 0xff2a2a2f };
 const juce::Colour kOrange  { 0xfff97316 };
 const juce::Colour kCyan    { 0xff38bdf8 };
 const juce::Colour kText    { 0xfff1f5f9 };
-const juce::Colour kMuted   { 0xff94a3b8 };
-const juce::Colour kWell    { 0xff141821 };
-const juce::Colour kGrid    { 0xff232a36 };
-const juce::Colour kButton  { 0xff242b38 };
+const juce::Colour kMuted   { 0xff8a8a92 };
+const juce::Colour kWell    { 0xff0a0a0b };
+const juce::Colour kGrid    { 0xff1e1e22 };
+const juce::Colour kButton  { 0xff1d1d20 };
 const char* const kKind = "Reverb Presets";
-constexpr int kStockVersion = 1;
+constexpr int kStockVersion = 2;     // 2: the recorded rooms (Decay and High decay against the recording)
 
 struct Stock
 {
     const char* name;
     int type;
-    float decay, size, pre, damping, mix, bass = 100.0f, lowCut = 90.0f, highCut = 9000.0f, width = 100.0f, early = 0.0f;
+    float time, size, pre, highDecay, mix, bass = 100.0f, lowCut = 90.0f, highCut = 12000.0f, width = 100.0f, early = 0.0f;
 };
 } // namespace
 
@@ -35,32 +35,35 @@ void seedStockPresets(juce::AudioProcessorValueTreeState&)
 {
     const auto dir = presetstore::folder(kKind);
     const auto marker = dir.getChildFile("stock.txt");
-    if (marker.loadFileAsString().trim().getIntValue() >= kStockVersion) return;
+    const int had = marker.loadFileAsString().trim().getIntValue();
+    if (had >= kStockVersion) return;
     const Stock stock[] = {
-        { "Small Room",       kRoom,    0.6f,  40.0f,  3.0f, 50.0f, 20.0f },
-        { "Live Room",        kRoom,    0.9f,  70.0f,  6.0f, 35.0f, 22.0f },
-        { "Studio Booth",     kStudio,  0.45f, 35.0f,  2.0f, 60.0f, 18.0f },
-        { "Tracking Studio",  kStudio,  0.8f,  65.0f,  8.0f, 45.0f, 22.0f },
-        { "Chamber Hall",     kHall,    1.6f,  35.0f, 15.0f, 45.0f, 25.0f },
-        { "Concert Hall",     kHall,    2.4f,  60.0f, 22.0f, 40.0f, 28.0f },
-        { "Cathedral Hall",   kHall,    5.0f, 100.0f, 35.0f, 30.0f, 30.0f, 120.0f },
-        { "Arena",            kStadium, 3.0f,  40.0f, 30.0f, 50.0f, 22.0f },
-        { "Stadium",          kStadium, 4.5f,  70.0f, 45.0f, 45.0f, 25.0f },
-        { "Stadium Slapback", kStadium, 2.5f, 100.0f, 60.0f, 55.0f, 20.0f, 100.0f, 90.0f, 9000.0f, 100.0f, 4.0f },
-        { "Ambient Wash",     kHall,    8.0f, 100.0f, 50.0f, 55.0f, 35.0f, 100.0f, 200.0f, 7000.0f },
+        { "Small Room",       kRoom,    80.0f,  40.0f,  0.0f, 100.0f, 18.0f },
+        { "Live Room",        kRoom,   125.0f,  65.0f,  2.0f, 105.0f, 22.0f },
+        { "Studio Booth",     kStudio,  70.0f,  40.0f,  0.0f,  95.0f, 16.0f },
+        { "Tracking Studio",  kStudio, 100.0f,  50.0f,  0.0f, 100.0f, 20.0f },
+        { "Chamber Hall",     kHall,    75.0f,  40.0f,  8.0f, 100.0f, 22.0f },
+        { "Concert Hall",     kHall,   100.0f,  50.0f, 12.0f, 100.0f, 26.0f },
+        { "Cathedral Hall",   kHall,   180.0f,  85.0f, 20.0f, 105.0f, 28.0f, 115.0f },
+        { "Arena",            kArena,   80.0f,  40.0f, 10.0f, 100.0f, 20.0f },
+        { "Stadium",          kArena,  100.0f,  60.0f, 25.0f, 100.0f, 24.0f },
+        { "Stadium Slapback", kArena,  110.0f,  80.0f, 40.0f,  95.0f, 22.0f, 100.0f, 90.0f, 12000.0f, 100.0f, 4.0f },
+        { "Ambient Wash",     kHall,   200.0f, 100.0f, 40.0f,  90.0f, 35.0f, 100.0f, 200.0f, 8000.0f },
     };
     for (const auto& s : stock)
     {
         const auto f = dir.getChildFile(juce::String(s.name) + ".xml");
-        if (f.existsAsFile()) continue;                      // never overwrite one the player changed
+        // never overwrite one the player made; the stock ones of version 1 are rewritten (their values meant
+        // something else on the modelled rooms)
+        if (f.existsAsFile() && had == 0) continue;
         juce::XmlElement xml("TubeForgePreset");
         auto add = [&xml](const char* id, double v) {
             auto* e = xml.createNewChildElement("p");
             e->setAttribute("id", id);
             e->setAttribute("v", v);
         };
-        add("rvType", s.type);      add("rvMix", s.mix);         add("rvDecay", s.decay);
-        add("rvSize", s.size);      add("rvPreDelay", s.pre);    add("rvDamping", s.damping);
+        add("rvType", s.type);      add("rvMix", s.mix);         add("rvTime", s.time);
+        add("rvSize", s.size);      add("rvPreDelay", s.pre);    add("rvHighDecay", s.highDecay);
         add("rvBass", s.bass);      add("rvLowCut", s.lowCut);   add("rvHighCut", s.highCut);
         add("rvWidth", s.width);    add("rvEarly", s.early);
         xml.writeTo(f);
@@ -78,10 +81,17 @@ ReverbPanel::ReverbPanel(juce::AudioProcessorValueTreeState& state, std::functio
     onAtt_ = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(state_, "rvOn", onSwitch_);
 
     const auto names = typeNames();
-    const char* tips[] = { "A small live room: close walls, short and dense.",
-                           "A treated studio live room: even and controlled.",
-                           "A concert hall: wide, smooth and long.",
-                           "A stadium: huge, distant first reflections, long tail." };
+    // the recorded room behind each type, with its credit, in the tooltip
+    juce::String tips[4];
+    const char* what[] = { "A real room, recorded: close walls, short and dense.",
+                           "A real recording studio's live room: even and controlled.",
+                           "A real concert hall: wide, smooth and long.",
+                           "The largest real space we have, with the slap echo of a stadium bowl: huge and distant." };
+    for (int k = 0; k < 4; ++k)
+    {
+        tips[k] = what[k];
+        if (const auto* r = recording(k)) tips[k] << "\n" << r->place << "\n" << r->credit;
+    }
     for (int k = 0; k < 4; ++k)
     {
         auto& b = typeBtn_[static_cast<size_t>(k)];
@@ -105,11 +115,11 @@ ReverbPanel::ReverbPanel(juce::AudioProcessorValueTreeState& state, std::functio
     addAndMakeVisible(*presetRow_);
 
     setupKnob(0, "MIX", "rvMix", "How much reverb. Up to 50 % the dry rig stays at full level; past it the dry rig goes down.");
-    setupKnob(1, "DECAY", "rvDecay", "How long the room rings (RT60 at 1 kHz): the time to fall by 60 dB.");
-    setupKnob(2, "SIZE", "rvSize", "The room's size within its type: walls further apart, later and sparser reflections.");
-    setupKnob(3, "PRE-DELAY", "rvPreDelay", "Extra time before the room answers: keeps the attack of the notes clear.");
-    setupKnob(4, "DAMPING", "rvDamping", "How fast the highs die compared to 1 kHz: soft walls, curtains, an audience.");
-    setupKnob(5, "BASS DECAY", "rvBass", "How long the lows ring compared to 1 kHz.");
+    setupKnob(1, "DECAY", "rvTime", "How long the room rings, against the recording (100 % = as recorded). The graph shows the RT60 in seconds.");
+    setupKnob(2, "SIZE", "rvSize", "Stretches the recorded room: bigger = reflections further apart, longer and deeper. 50 % = as recorded.");
+    setupKnob(3, "PRE-DELAY", "rvPreDelay", "Extra time before the room answers (the room's own gap is kept): keeps the attack of the notes clear.");
+    setupKnob(4, "HIGH DECAY", "rvHighDecay", "How long the highs ring against the recording: lower = softer walls, an audience. 100 % = as recorded.");
+    setupKnob(5, "BASS DECAY", "rvBass", "How long the lows ring against the recording. 1.00x = as recorded.");
     setupKnob(6, "LOW CUT", "rvLowCut", "Takes the lows out of the reverb only (keeps palm mutes tight).");
     setupKnob(7, "HIGH CUT", "rvHighCut", "Takes the highs out of the reverb only (darker, further away).");
     setupKnob(8, "WIDTH", "rvWidth", "Stereo width of the reverb. 0 % = mono.");
@@ -133,7 +143,7 @@ void ReverbPanel::setupKnob(int k, const juce::String& name, const juce::String&
     s.setColour(juce::Slider::rotarySliderFillColourId, k == 0 ? kOrange : kCyan);
     s.setColour(juce::Slider::rotarySliderOutlineColourId, kBorder);
     s.setColour(juce::Slider::thumbColourId, kText);
-    s.setColour(juce::Slider::textBoxTextColourId, kMuted);
+    s.setColour(juce::Slider::textBoxTextColourId, juce::Colour(0xffffb36b));
     s.setColour(juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
     s.setTooltip(tip);
     addAndMakeVisible(s);
@@ -154,7 +164,7 @@ void ReverbPanel::showType()
         auto& b = typeBtn_[static_cast<size_t>(k)];
         const bool sel = k == t;
         b.setColour(juce::TextButton::buttonColourId, sel ? kOrange : kButton);
-        b.setColour(juce::TextButton::textColourOffId, sel ? juce::Colour(0xff111318) : kText);
+        b.setColour(juce::TextButton::textColourOffId, sel ? juce::Colour(0xff0c0c0d) : kText);
     }
 }
 

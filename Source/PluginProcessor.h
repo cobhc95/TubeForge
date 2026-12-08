@@ -40,6 +40,14 @@ public:
     bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
 
+    // the program of its own (TubeForge.exe) plays through ASIO, past the Windows mixer: it sets this from the Windows
+    // volume and mute, and the output follows (the OUT meter still shows the rig's own level).  Stays 1 in a DAW.
+    void setListenGain(float g) noexcept { listenGain_.store(g, std::memory_order_relaxed); }
+private:
+    std::atomic<float> listenGain_ { 1.0f };
+    float listenGainNow_ = 1.0f;
+public:
+
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
 
@@ -141,7 +149,13 @@ public:
     bool loadProgram(const juce::String& name);
 
     // Metering
-    float getInputLevelDb() const noexcept { return inputLevelDb_.load(); }
+    // the program of its own reports the interface's input level from before its STANDBY switch, so the IN meter shows
+    // the guitar while the rig does not hear it yet; in a DAW this stays at -100 and the IN meter shows the track
+    float getInputLevelDb() const noexcept { return std::max(inputLevelDb_.load(), deviceInputDb_.load(std::memory_order_relaxed)); }
+    void setDeviceInputLevelDb(float db) noexcept { deviceInputDb_.store(db, std::memory_order_relaxed); }
+private:
+    std::atomic<float> deviceInputDb_ { -100.0f };
+public:
     float getOutputLevelDb() const noexcept { return outputLevelDb_.load(); }
 
     // Smart Gate (Gate tab): on the DI, before the amp.  Off by default = the v1.2 signal path.

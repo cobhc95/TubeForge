@@ -1,6 +1,7 @@
 // TubeForge Gate: the Smart Gate on its own, to put in front of any amp.
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "SmartGatePanel.h"
+#include "../TubeLook.h"
 
 namespace
 {
@@ -79,20 +80,22 @@ class GateEditor : public juce::AudioProcessorEditor
 public:
     explicit GateEditor(GateProcessor& p) : AudioProcessorEditor(&p), panel_(p.apvts, p.gate)
     {
+        setLookAndFeel(&lnf_.getObject());                   // the same faceplate as TubeForge (TubeLook.h)
         addAndMakeVisible(panel_);
         setSize(880, 640);
     }
+    ~GateEditor() override { setLookAndFeel(nullptr); }
     void paint(juce::Graphics& g) override
     {
-        g.fillAll(juce::Colour(0xff111318));
-        g.setColour(juce::Colour(0xff1a1e26));
+        g.fillAll(juce::Colour(0xff0c0c0d));
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff1a1a1d), 0.0f, 0.0f, juce::Colour(0xff111113), 0.0f, 54.0f, false));
         g.fillRect(0, 0, getWidth(), 54);
-        g.setColour(juce::Colour(0xff2c3342));
+        g.setColour(juce::Colour(0xff2a2a2f));
         g.drawHorizontalLine(53, 0.0f, static_cast<float>(getWidth()));
         g.setColour(juce::Colour(0xfff97316));
-        g.setFont(juce::FontOptions(20.0f, juce::Font::bold));
+        g.setFont(juce::Font(juce::FontOptions(20.0f, juce::Font::bold)).withExtraKerningFactor(0.06f));
         g.drawText("TUBEFORGE GATE", 18, 8, 260, 26, juce::Justification::left);
-        g.setColour(juce::Colour(0xff94a3b8));
+        g.setColour(juce::Colour(0xff8a8a92));
         g.setFont(juce::FontOptions(11.0f));
         g.drawText("4-BAND SMART NOISE GATE  |  FINDS THE NOISE, KEEPS THE TONE", 18, 32, 420, 16, juce::Justification::left);
        #ifdef JucePlugin_VersionString
@@ -105,6 +108,7 @@ public:
     void resized() override { panel_.setBounds(0, 54, getWidth(), getHeight() - 54); }
 
 private:
+    juce::SharedResourcePointer<tubforge::look::TubeLookAndFeel> lnf_;
     tubforge::SmartGatePanel panel_;
 };
 

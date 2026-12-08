@@ -34,6 +34,14 @@ else()
     set(TUBFORGE_FILE_NAME "TubeForge - Unified")
 endif()
 
+# The reverb's recorded rooms (made by Tools/prepare_reverb_ir.py; credits in Resources/reverb/CREDITS.md), built in
+juce_add_binary_data(TubForgeReverbData HEADER_NAME BinaryData.h NAMESPACE BinaryData SOURCES
+    Resources/reverb/room.flac   Resources/reverb/room.json
+    Resources/reverb/studio.flac Resources/reverb/studio.json
+    Resources/reverb/hall.flac   Resources/reverb/hall.json
+    Resources/reverb/arena.flac  Resources/reverb/arena.json
+    Resources/logo/tubeforge.svg)
+
 juce_add_plugin(TubForge
     COMPANY_NAME "TubeForge Audio"
     BUNDLE_ID "com.tubeforge.unified"
@@ -49,6 +57,8 @@ juce_add_plugin(TubForge
     PRODUCT_NAME "${TUBFORGE_FILE_NAME}"
     PLUGIN_NAME "TubeForge"
     VST3_CATEGORIES "Fx" "Distortion"
+    ICON_BIG "${CMAKE_SOURCE_DIR}/Resources/logo/tubeforge-256.png"
+    ICON_SMALL "${CMAKE_SOURCE_DIR}/Resources/logo/tubeforge-32.png"
 )
 
 target_sources(TubForge
@@ -86,11 +96,24 @@ target_link_libraries(TubForge
     PRIVATE
         juce::juce_audio_utils
         juce::juce_dsp
+        TubForgeReverbData
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags
 )
+
+# The program of its own (TubeForge.exe): JUCE's standalone window with ASIO, so a guitar can be played through an
+# audio interface without a DAW.  external/asiosdk holds the three ASIO headers of Steinberg's ASIO SDK 2.3.4, used
+# under its GPL v3 licence (external/asiosdk/LICENSE.txt); the start-up is Source/standalone/StandaloneApp.cpp.
+if(WIN32)
+    target_compile_definitions(TubForge PUBLIC JUCE_ASIO=1)
+    target_include_directories(TubForge PUBLIC "${CMAKE_SOURCE_DIR}/external/asiosdk")
+endif()
+if(TARGET TubForge_Standalone)
+    target_compile_definitions(TubForge PUBLIC JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1)
+    target_sources(TubForge_Standalone PRIVATE Source/standalone/StandaloneApp.cpp)
+endif()
 
 # The neural amp's inner loops for processors with AVX: this one file is compiled for AVX and only called after a
 # run-time check (OfficialNamEngine.h).  No whole-program optimisation for it, so its code stays in its own file.
@@ -115,7 +138,7 @@ target_compile_definitions(TubForgeBench PRIVATE
 if(MSVC)
     target_link_options(TubForgeBench PRIVATE /STACK:16777216)   # tests keep whole plugin instances on the stack
 endif()
-target_link_libraries(TubForgeBench PRIVATE juce::juce_audio_utils juce::juce_dsp
+target_link_libraries(TubForgeBench PRIVATE juce::juce_audio_utils juce::juce_dsp TubForgeReverbData
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags)
 
 # TubeForge Gate: the Smart Gate as a plugin of its own, to put in front of any amp

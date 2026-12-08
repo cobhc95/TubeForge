@@ -4,14 +4,14 @@ namespace tubforge
 {
 namespace
 {
-const juce::Colour kPanel   { 0xff1a1e26 };
-const juce::Colour kBorder  { 0xff2c3342 };
+const juce::Colour kPanel   { 0xff141416 };
+const juce::Colour kBorder  { 0xff2a2a2f };
 const juce::Colour kOrange  { 0xfff97316 };
 const juce::Colour kCyan    { 0xff38bdf8 };
 const juce::Colour kText    { 0xfff1f5f9 };
-const juce::Colour kMuted   { 0xff94a3b8 };
-const juce::Colour kWell    { 0xff141821 };
-const juce::Colour kGrid    { 0xff232a36 };
+const juce::Colour kMuted   { 0xff8a8a92 };
+const juce::Colour kWell    { 0xff0a0a0b };
+const juce::Colour kGrid    { 0xff1e1e22 };
 const juce::Colour kNoise   { 0xff3a4252 };
 const juce::Colour kCut     { 0xff6366f1 };
 const juce::Colour kTone    { 0xff22c55e };
@@ -23,7 +23,7 @@ void GateSwitch::paintButton(juce::Graphics& g, bool over, bool)
     auto b = getLocalBounds().toFloat();
     auto pill = b.withSizeKeepingCentre(44.0f, 24.0f);
     const bool on = getToggleState();
-    g.setColour(on ? onColour_ : juce::Colour(0xff242b38));
+    g.setColour(on ? onColour_ : juce::Colour(0xff1d1d20));
     g.fillRoundedRectangle(pill, 12.0f);
     g.setColour(over ? kText.withAlpha(0.5f) : kBorder);
     g.drawRoundedRectangle(pill, 12.0f, 1.0f);
@@ -45,7 +45,7 @@ SmartGatePanel::SmartGatePanel(juce::AudioProcessorValueTreeState& state, SmartG
     addAndMakeVisible(autoBox_);
     autoAtt_ = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(state_, "sgAuto", autoBox_);
 
-    learnBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff242b38));
+    learnBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff1d1d20));
     learnBtn_.setColour(juce::TextButton::textColourOffId, kText);
     learnBtn_.setTooltip("Stop playing and press: the next 2 seconds are measured as your noise.");
     learnBtn_.onClick = [this] { gate_.startLearning(); };
@@ -96,7 +96,7 @@ void SmartGatePanel::setupKnob(juce::Slider& s, juce::Label& l, const juce::Stri
     s.setColour(juce::Slider::rotarySliderFillColourId, kOrange);
     s.setColour(juce::Slider::rotarySliderOutlineColourId, kBorder);
     s.setColour(juce::Slider::thumbColourId, kText);
-    s.setColour(juce::Slider::textBoxTextColourId, kMuted);
+    s.setColour(juce::Slider::textBoxTextColourId, juce::Colour(0xffffb36b));
     s.setColour(juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
     addAndMakeVisible(s);
     l.setText(name, juce::dontSendNotification);

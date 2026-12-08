@@ -1,0 +1,31 @@
+{
+ "name": "arena",
+ "rt60": [
+  4.6894,
+  4.5484,
+  5.0681,
+  5.0209,
+  4.6966,
+  4.162,
+  3.1777
+ ],
+ "bandsHz": [
+  125,
+  250,
+  500,
+  1000,
+  2000,
+  4000,
+  8000
+ ],
+ "earlyMs": 120.0,
+ "flatRt": 5.06813,
+ "lengthS": 18.647,
+ "recordedUntilS": 4.207,
+ "source": "C1S1R2_RevC7.wav",
+ "sourceRate": 48000,
+ "format": "stereo",
+ "place": "Konzerthaus Detmold, seat 163, its longest acoustics (about 5 s), with the slap echoes of a stadium bowl added",
+ "credit": "Detmold SRIR database, Amengual Gari et al. (2020), CC BY 4.0",
+ "slap": "260:-18:-0.5,430:-14:0.4,610:-20:0.2,860:-22:-0.3"
+}

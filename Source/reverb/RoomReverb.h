@@ -16,7 +16,7 @@ namespace params
 {
 inline juce::StringArray ids()
 {
-    return { "rvOn", "rvType", "rvMix", "rvDecay", "rvSize", "rvPreDelay", "rvDamping", "rvBass",
+    return { "rvOn", "rvType", "rvMix", "rvTime", "rvSize", "rvPreDelay", "rvHighDecay", "rvBass",
              "rvLowCut", "rvHighCut", "rvWidth", "rvEarly" };
 }
 
@@ -31,17 +31,17 @@ inline void add(std::vector<std::unique_ptr<juce::RangedAudioParameter>>& p)
     auto pct = [](float v, int) { return juce::String(juce::roundToInt(v)) + " %"; };
     p.push_back(std::make_unique<juce::AudioParameterBool>(juce::ParameterID("rvOn", 1), "Reverb", false));
     p.push_back(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID("rvType", 1), "Reverb room", typeNames(), static_cast<int>(kHall)));
-    fl("rvMix", "Reverb mix", NormalisableRange<float>(0.0f, 100.0f, 0.5f), 25.0f, pct);
-    fl("rvDecay", "Reverb decay", NormalisableRange<float>(0.2f, 12.0f, 0.01f, 0.45f), 1.8f,
-       [](float v, int) { return juce::String(v, v < 10.0f ? 2 : 1) + " s"; });
+    fl("rvMix", "Reverb mix", NormalisableRange<float>(0.0f, 100.0f, 0.5f), 15.0f, pct);
+    // the recorded rooms: 100 % / 50 % / 0 ms = the room as it was recorded
+    fl("rvTime", "Reverb decay", NormalisableRange<float>(25.0f, 200.0f, 1.0f, 0.65f), 100.0f, pct);
     fl("rvSize", "Reverb size", NormalisableRange<float>(0.0f, 100.0f, 1.0f), 50.0f, pct);
-    fl("rvPreDelay", "Reverb pre-delay", NormalisableRange<float>(0.0f, 200.0f, 0.5f, 0.6f), 12.0f,
+    fl("rvPreDelay", "Reverb pre-delay", NormalisableRange<float>(0.0f, 200.0f, 0.5f, 0.6f), 0.0f,
        [](float v, int) { return juce::String(v, v < 10.0f ? 1 : 0) + " ms"; });
-    fl("rvDamping", "Reverb damping", NormalisableRange<float>(0.0f, 100.0f, 1.0f), 40.0f, pct);
+    fl("rvHighDecay", "Reverb high decay", NormalisableRange<float>(50.0f, 150.0f, 1.0f), 100.0f, pct);
     fl("rvBass", "Reverb bass decay", NormalisableRange<float>(50.0f, 200.0f, 1.0f), 100.0f,
        [](float v, int) { return juce::String(v / 100.0f, 2) + "x"; });
     fl("rvLowCut", "Reverb low cut", NormalisableRange<float>(20.0f, 1000.0f, 1.0f, 0.4f), 90.0f, hz);
-    fl("rvHighCut", "Reverb high cut", NormalisableRange<float>(1500.0f, 20000.0f, 10.0f, 0.5f), 9000.0f, hz);
+    fl("rvHighCut", "Reverb high cut", NormalisableRange<float>(1500.0f, 20000.0f, 10.0f, 0.5f), 12000.0f, hz);
     fl("rvWidth", "Reverb width", NormalisableRange<float>(0.0f, 100.0f, 1.0f), 100.0f, pct);
     fl("rvEarly", "Reverb early reflections", NormalisableRange<float>(-24.0f, 6.0f, 0.1f), 0.0f,
        [](float v, int) { return (v > 0.0f ? "+" : "") + juce::String(v, 1) + " dB"; });
@@ -61,10 +61,10 @@ struct Refs
     {
         Settings s;
         s.type = juce::roundToInt(v[1]->load());
-        s.decayS = v[3]->load();
+        s.decay = v[3]->load() * 0.01f;
         s.size = v[4]->load() * 0.01f;
         s.preDelayMs = v[5]->load();
-        s.damping = v[6]->load() * 0.01f;
+        s.highDecay = v[6]->load() * 0.01f;
         s.bassDecay = v[7]->load() * 0.01f;
         s.lowCutHz = v[8]->load();
         s.highCutHz = v[9]->load();

@@ -6,6 +6,8 @@ __pycache__/
 # audio and large generated data (kept on disk, not in history)
 *.wav
 *.flac
+# but the reverb's recorded rooms are part of the plugin (Resources/reverb/CREDITS.md)
+!Resources/reverb/*.flac
 *.mp3
 *.mogg
 *.f32

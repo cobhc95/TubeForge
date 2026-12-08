@@ -1,5 +1,5 @@
 #pragma once
-// The program selector in the header: the whole program (gate, amp and its knobs, reverb) in one preset.
+// The preset selector in the header (called a program in the code and its files): the whole program (gate, amp and its knobs, reverb) in one preset.
 // Separate from the amp presets on the Rig tab: an amp preset changes the amp only, a program changes everything.
 #include <juce_gui_extra/juce_gui_extra.h>
 #include "PluginProcessor.h"
@@ -9,12 +9,12 @@ class ProgramBar : public juce::Component
 public:
     explicit ProgramBar(TubForgeAudioProcessor& p) : processor_(p)
     {
-        const juce::Colour bg(0xff242b38), text(0xfff1f5f9);
+        const juce::Colour bg(0xff1d1d20), text(0xfff1f5f9);
         box_.setColour(juce::ComboBox::backgroundColourId, bg);
         box_.setColour(juce::ComboBox::textColourId, text);
-        box_.setTextWhenNothingSelected("Program: none chosen");
-        box_.setTextWhenNoChoicesAvailable("No program saved yet");
-        box_.setTooltip("Programs: the whole of TubeForge in one preset (gate, amp, knobs, reverb). "
+        box_.setTextWhenNothingSelected("Preset: none chosen");
+        box_.setTextWhenNoChoicesAvailable("No preset saved yet");
+        box_.setTooltip("Presets: the whole of TubeForge in one file (gate, amp, knobs, reverb). "
                         "An amp preset on the Rig tab changes only the amp.");
         box_.onChange = [this] {
             if (box_.getSelectedId() > 0) processor_.loadProgram(box_.getText());
@@ -24,8 +24,8 @@ public:
             b->setColour(juce::TextButton::buttonColourId, bg);
             b->setColour(juce::TextButton::textColourOffId, text);
         }
-        saveBtn_.setTooltip("Save everything as a program: gate, amp, knobs and reverb");
-        delBtn_.setTooltip("Delete the chosen program");
+        saveBtn_.setTooltip("Save everything as a preset: gate, amp, knobs and reverb");
+        delBtn_.setTooltip("Delete the chosen preset");
         saveBtn_.onClick = [this] { askName(); };
         delBtn_.onClick = [this] { askDelete(); };
         addAndMakeVisible(box_);
@@ -49,7 +49,7 @@ public:
     void resized() override
     {
         auto r = getLocalBounds();
-        r.removeFromLeft(74);                                       // "PROGRAM"
+        r.removeFromLeft(74);                                       // "PRESET"
         delBtn_.setBounds(r.removeFromRight(54)); r.removeFromRight(6);
         saveBtn_.setBounds(r.removeFromRight(50)); r.removeFromRight(6);
         box_.setBounds(r);
@@ -57,9 +57,9 @@ public:
 
     void paint(juce::Graphics& g) override
     {
-        g.setColour(juce::Colour(0xff94a3b8));
+        g.setColour(juce::Colour(0xff8a8a92));
         g.setFont(juce::FontOptions(11.5f, juce::Font::bold));
-        g.drawText("PROGRAM", getLocalBounds().withWidth(70), juce::Justification::centredLeft);
+        g.drawText("PRESET", getLocalBounds().withWidth(70), juce::Justification::centredLeft);
     }
 
 private:
@@ -67,7 +67,7 @@ private:
 
     void askName()
     {
-        auto* w = new juce::AlertWindow("Save program", "Everything as it is now: gate, amp, knobs and reverb.\nName:",
+        auto* w = new juce::AlertWindow("Save preset", "Everything as it is now: gate, amp, knobs and reverb.\nName:",
                                         juce::MessageBoxIconType::NoIcon, this);
         w->addTextEditor("name", current());
         w->addButton("Save", 1, juce::KeyPress(juce::KeyPress::returnKey));
@@ -86,7 +86,7 @@ private:
         if (n.isEmpty()) return;
         juce::Component::SafePointer<ProgramBar> safe(this);
         juce::AlertWindow::showAsync(juce::MessageBoxOptions().withIconType(juce::MessageBoxIconType::QuestionIcon)
-                                         .withTitle("Delete program")
+                                         .withTitle("Delete preset")
                                          .withMessage("Delete \"" + n + "\"? It goes to the Recycle Bin.")
                                          .withButton("Delete").withButton("Cancel").withAssociatedComponent(this),
             [safe, n](int r) {

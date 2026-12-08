@@ -2,14 +2,14 @@
 
 namespace
 {
-const juce::Colour kPanel  { 0xff1a1e26 };
-const juce::Colour kBorder { 0xff2c3342 };
+const juce::Colour kPanel  { 0xff141416 };
+const juce::Colour kBorder { 0xff2a2a2f };
 const juce::Colour kText   { 0xfff1f5f9 };
-const juce::Colour kMuted  { 0xff94a3b8 };
+const juce::Colour kMuted  { 0xff8a8a92 };
 const juce::Colour kCyan   { 0xff38bdf8 };
 const juce::Colour kOrange { 0xfff97316 };
 const juce::Colour kGreen  { 0xff22c55e };
-const juce::Colour kBtn    { 0xff242b38 };
+const juce::Colour kBtn    { 0xff1d1d20 };
 constexpr int kNameW = 262, kKindW = 92;
 }
 
@@ -17,7 +17,7 @@ void CapturesPanel::ListModel::paintListBoxItem(int row, juce::Graphics& g, int 
 {
     if (row < 0 || row >= getNumRows()) return;
     const auto& e = rows[static_cast<size_t>(row)];
-    if (selected) g.fillAll(juce::Colour(0xff20283a));
+    if (selected) g.fillAll(juce::Colour(0xff1e1e22));
     const bool yours = e.from == "Yours";
     g.setFont(juce::FontOptions(12.0f));
     if (!presets)
@@ -248,7 +248,7 @@ void CapturesPanel::paint(juce::Graphics& g)
     auto step = [&](int n, int y, const juce::String& text, int lines) {
         g.setColour(kOrange);
         g.fillEllipse(static_cast<float>(gd.getX()), static_cast<float>(y), 18.0f, 18.0f);
-        g.setColour(juce::Colour(0xff111318));
+        g.setColour(juce::Colour(0xff0c0c0d));
         g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
         g.drawText(juce::String(n), gd.getX(), y, 18, 18, juce::Justification::centred);
         g.setColour(juce::Colour(0xffcbd5e1));
@@ -258,7 +258,7 @@ void CapturesPanel::paint(juce::Graphics& g)
     step(1, gd.getY() + 30, "Get NAM amp captures (.nam files), for example from TONE3000, or make your own.", 2);
     step(2, gd.getY() + 70, "Put them in your amps folder:", 1);
     auto pathBox = juce::Rectangle<int>(gd.getX() + 26, gd.getY() + 92, gd.getWidth() - 26, 44);
-    g.setColour(juce::Colour(0xff0d1015)); g.fillRoundedRectangle(pathBox.toFloat(), 4.0f);
+    g.setColour(juce::Colour(0xff070707)); g.fillRoundedRectangle(pathBox.toFloat(), 4.0f);
     g.setColour(kBorder); g.drawRoundedRectangle(pathBox.toFloat(), 4.0f, 1.0f);
     g.setColour(kCyan);
     g.setFont(juce::FontOptions(11.0f));

@@ -1,15 +1,22 @@
 #include "PluginEditor.h"
+#include <BinaryData.h>
+#include "TubeLook.h"
 
 namespace
 {
-// colours of the v1.2 window
-const juce::Colour kBgDark      { 0xff111318 };
-const juce::Colour kPanelBg     { 0xff1a1e26 };
-const juce::Colour kBorderCol   { 0xff2c3342 };
+// the amp faceplate (TubeLook.h)
+const juce::Colour kBgDark      = tubforge::look::kBg;
+const juce::Colour kPanelBg     = tubforge::look::kPanel;
+const juce::Colour kBorderCol   = tubforge::look::kBorder;
 const juce::Colour kAccentOrange{ 0xfff97316 };
 const juce::Colour kAccentCyan  { 0xff38bdf8 };
 const juce::Colour kTextPrimary { 0xfff1f5f9 };
-const juce::Colour kTextMuted   { 0xff94a3b8 };
+const juce::Colour kTextMuted   = tubforge::look::kMuted;
+// the DI and song section keeps the look it had: its panels, play buttons and waveform
+const juce::Colour kZonePanel   { 0xff1a1e26 };
+const juce::Colour kZoneBorder  { 0xff2c3342 };
+const juce::Colour kZoneMuted   { 0xff94a3b8 };
+const juce::Colour kZoneWell    { 0xff0d1015 };
 const juce::Colour kDim         { 0xff3a4252 };   // song outside the selected part
 constexpr int kHeaderH = 90;     // the header: title, tuner and meters; then the program and the tabs
 constexpr int kBodyY = kHeaderH - 54;   // the Rig page sits this far lower than in the one-row header
@@ -54,10 +61,10 @@ void DropZoneComponent::setLoaded(bool loaded)
 void DropZoneComponent::paint(juce::Graphics& g)
 {
     auto r = getLocalBounds().toFloat().reduced(2.0f);
-    g.setColour(isDragOver_ ? accent_.withAlpha(0.18f) : kPanelBg);
+    g.setColour(isDragOver_ ? accent_.withAlpha(0.18f) : kZonePanel);
     g.fillRoundedRectangle(r, 8.0f);
 
-    g.setColour(isDragOver_ ? accent_ : (isLoaded_ ? accent_.withAlpha(0.65f) : kBorderCol));
+    g.setColour(isDragOver_ ? accent_ : (isLoaded_ ? accent_.withAlpha(0.65f) : kZoneBorder));
     g.drawRoundedRectangle(r, 8.0f, isDragOver_ ? 2.0f : 1.2f);
 
     auto text = r.withTrimmedRight(static_cast<float>(rightInset_));
@@ -65,7 +72,7 @@ void DropZoneComponent::paint(juce::Graphics& g)
     g.setFont(juce::FontOptions(13.0f, juce::Font::bold));
     g.drawText(title_, text.removeFromTop(24.0f).reduced(10.0f, 4.0f), juce::Justification::centredLeft);
 
-    g.setColour(isLoaded_ ? kTextPrimary : kTextMuted);
+    g.setColour(isLoaded_ ? kTextPrimary : kZoneMuted);
     g.setFont(juce::FontOptions(12.5f));
     g.drawText(subtitle_, text.reduced(10.0f, 2.0f), juce::Justification::centredLeft, true);
 }
@@ -185,11 +192,11 @@ void PlayButton::paintButton(juce::Graphics& g, bool over, bool down)
     auto r = getLocalBounds().toFloat().reduced(1.0f);
     const float d = std::min(r.getWidth(), r.getHeight());
     auto c = r.withSizeKeepingCentre(d, d);
-    g.setColour(down ? kBorderCol.brighter(0.3f) : (over ? kBorderCol : juce::Colour(0xff242b38)));
+    g.setColour(down ? kZoneBorder.brighter(0.3f) : (over ? kZoneBorder : juce::Colour(0xff242b38)));
     g.fillEllipse(c);
-    g.setColour(kBorderCol.brighter(0.2f));
+    g.setColour(kZoneBorder.brighter(0.2f));
     g.drawEllipse(c, 1.0f);
-    g.setColour(isEnabled() ? kTextPrimary : kTextMuted.withAlpha(0.5f));
+    g.setColour(isEnabled() ? kTextPrimary : kZoneMuted.withAlpha(0.5f));
     const float s = d * 0.36f;
     if (playing_)
         g.fillRoundedRectangle(c.withSizeKeepingCentre(s * 0.9f, s * 0.9f), 1.5f);
@@ -228,16 +235,16 @@ SongStrip::Grab SongStrip::hit(float x) const
 void SongStrip::paint(juce::Graphics& g)
 {
     auto box = getLocalBounds().toFloat().reduced(1.0f);
-    g.setColour(juce::Colour(0xff0d1015));
+    g.setColour(kZoneWell);
     g.fillRoundedRectangle(box, 8.0f);
-    g.setColour(kBorderCol);
+    g.setColour(kZoneBorder);
     g.drawRoundedRectangle(box, 8.0f, 1.0f);
 
     const auto w = wave();
     const float mid = w.getCentreY(), half = w.getHeight() * 0.5f - 2.0f;
     if (peaks_.peaks.empty())
     {
-        g.setColour(kTextMuted);
+        g.setColour(kZoneMuted);
         g.setFont(juce::FontOptions(12.5f));
         g.drawText("Load a song: its waveform appears here, and you drag the edges to pick the part you play",
                    getLocalBounds(), juce::Justification::centred);
@@ -247,7 +254,7 @@ void SongStrip::paint(juce::Graphics& g)
     {
         // header: what the strip is for, and the selected part
         const auto head = juce::Rectangle<float>(w.getX(), box.getY() + 4.0f, w.getWidth(), 16.0f);
-        g.setColour(kTextMuted);
+        g.setColour(kZoneMuted);
         g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
         g.drawText("PART OF THE SONG TO CAPTURE  (drag the edges or the part)", head, juce::Justification::centredLeft);
         g.setColour(kAccentOrange);
@@ -282,7 +289,7 @@ void SongStrip::paint(juce::Graphics& g)
         g.fillRoundedRectangle(xe - 2.0f, sel.getY(), 5.0f, sel.getHeight(), 2.5f);
     }
     // time axis: 0:00, three marks, end
-    g.setColour(kTextMuted);
+    g.setColour(kZoneMuted);
     g.setFont(juce::FontOptions(10.5f));
     const float axisY = w.getBottom() + 1.0f;
     for (int k = 0; k <= 4; ++k)
@@ -378,6 +385,8 @@ TubForgeMainView::TubForgeMainView(TubForgeAudioProcessor& p)
     : processor_(p)
 {
     setSize(TubForgeAudioProcessorEditor::kViewW, TubForgeAudioProcessorEditor::kViewH);
+    setLookAndFeel(&lnf_.getObject());
+    logo_ = juce::Drawable::createFromImageData(BinaryData::tubeforge_svg, BinaryData::tubeforge_svgSize);
 
     addAndMakeVisible(diDropZone_);
     addAndMakeVisible(targetDropZone_);
@@ -418,6 +427,10 @@ TubForgeMainView::TubForgeMainView(TubForgeAudioProcessor& p)
         b.setColour(juce::TextButton::textColourOffId, kTextPrimary);
     };
 
+    for (juce::Component* c : { static_cast<juce::Component*>(&browseDiBtn_), static_cast<juce::Component*>(&recordDiBtn_),
+                                static_cast<juce::Component*>(&clearDiBtn_), static_cast<juce::Component*>(&browseTargetBtn_),
+                                static_cast<juce::Component*>(&targetModeBox_) })
+        c->getProperties().set("classic", true);              // the DI and song section keeps its original look
     styleBtn(browseDiBtn_, juce::Colour(0xff242b38));
     styleBtn(recordDiBtn_, juce::Colour(0xff7f1d1d));
     styleBtn(clearDiBtn_, juce::Colour(0xff242b38));
@@ -573,8 +586,6 @@ TubForgeMainView::TubForgeMainView(TubForgeAudioProcessor& p)
     showTab(static_cast<int>(processor_.apvts.state.getProperty("uiTab", static_cast<bool>(processor_.apvts.state.getProperty("uiGateTab", false)) ? 1 : 0)));
 
     // update check: once a day at most, while this window is open, and only when the player has not turned it off
-    updatesBtn_.setColour(juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
-    updatesBtn_.setColour(juce::ComboBox::outlineColourId, juce::Colours::transparentBlack);
     updatesBtn_.onClick = [this] {
         auto panel = std::make_unique<tubforge::updates::UpdatesPanel>(JucePlugin_VersionString, [this] { refreshUpdatesButton(); });
         juce::CallOutBox::launchAsynchronously(std::move(panel), updatesBtn_.getScreenBounds(), nullptr);
@@ -593,8 +604,8 @@ void TubForgeMainView::refreshUpdatesButton()
     namespace up = tubforge::updates;
     const auto latest = up::availableVersion(JucePlugin_VersionString);
     const bool news = latest.isNotEmpty() && !up::isDismissed(latest);
-    updatesBtn_.setButtonText(news ? "Update " + latest : (up::isEnabled() ? "Updates" : "Updates off"));
-    updatesBtn_.setColour(juce::TextButton::textColourOffId, news ? kAccentOrange : kTextMuted);
+    updatesBtn_.setButtonText(news ? "Update " + latest : "Check update");
+    updatesBtn_.setColour(juce::TextButton::textColourOffId, news ? kAccentOrange : juce::Colour(0xffc9c9cf));
     updatesBtn_.setTooltip(news ? "TubeForge " + latest + " is available: click to see it (nothing is downloaded)"
                                 : "Update check: once a day, can be turned off");
 }
@@ -614,9 +625,10 @@ void TubForgeMainView::showTab(int tab)
     gatePanel_.setVisible(tab == kGateTab);
     capturesPanel_.setVisible(tab == kCapturesTab);
     reverbPanel_.setVisible(tab == kReverbTab);
-    auto style = [](juce::TextButton& b, bool on) {
-        b.setColour(juce::TextButton::buttonColourId, on ? kAccentOrange : juce::Colour(0xff242b38));
-        b.setColour(juce::TextButton::textColourOffId, on ? kBgDark : kTextMuted);
+    auto style = [](juce::TextButton& b, bool on) {                 // tabs light up (TubeLook.h)
+        b.getProperties().set("tab", true);
+        b.getProperties().set("tabOn", on);
+        b.repaint();
     };
     style(rigTab_, tab == kRigTab);
     style(gateTab_, tab == kGateTab);
@@ -628,6 +640,7 @@ void TubForgeMainView::showTab(int tab)
 TubForgeMainView::~TubForgeMainView()
 {
     stopTimer();
+    setLookAndFeel(nullptr);
 }
 
 void TubForgeMainView::setupKnob(
@@ -640,7 +653,7 @@ void TubForgeMainView::setupKnob(
     slider.setColour(juce::Slider::rotarySliderFillColourId, kAccentOrange);
     slider.setColour(juce::Slider::rotarySliderOutlineColourId, kBorderCol);
     slider.setColour(juce::Slider::thumbColourId, kTextPrimary);
-    slider.setColour(juce::Slider::textBoxTextColourId, kTextMuted);
+    slider.setColour(juce::Slider::textBoxTextColourId, tubforge::look::kAmber);
     slider.setColour(juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
     addAndMakeVisible(slider);
 
@@ -745,6 +758,8 @@ void TubForgeMainView::timerCallback()
     statusText_ = processor_.getCaptureStatus();
     inMeterDb_ = processor_.getInputLevelDb();
     outMeterDb_ = processor_.getOutputLevelDb();
+    inMeter_.push(inMeterDb_, 10);                // the tubes fade slowly; the numbers hold the peak for half a second
+    outMeter_.push(outMeterDb_, 10);
 
     // the graph and the rig line follow the loaded capture.  A capture holds the whole amp model, so it is copied
     // when the status line changes (a capture or preset was loaded) and once a second, not 20 times a second.
@@ -790,7 +805,8 @@ void TubForgeMainView::paint(juce::Graphics& g)
 
     // Header bar
     auto header = getLocalBounds().removeFromTop(kHeaderH);
-    g.setColour(kPanelBg);
+    g.setGradientFill(juce::ColourGradient(juce::Colour(0xff1a1a1d), 0.0f, 0.0f, juce::Colour(0xff111113), 0.0f,
+                                           static_cast<float>(kHeaderH), false));
     g.fillRect(header);
     g.setColour(kBorderCol);
     g.drawHorizontalLine(kHeaderH - 1, 0.0f, static_cast<float>(getWidth()));
@@ -799,7 +815,9 @@ void TubForgeMainView::paint(juce::Graphics& g)
 
     g.setColour(kAccentOrange);
     g.setFont(juce::FontOptions(20.0f, juce::Font::bold));
-    g.drawText("TUBEFORGE", 18, 8, 210, 26, juce::Justification::left);
+    if (logo_ != nullptr)
+        logo_->drawWithin(g, { 10.0f, 6.0f, 42.0f, 42.0f }, juce::RectanglePlacement::centred, 1.0f);
+    g.drawText("TUBEFORGE", 56, 8, 190, 26, juce::Justification::left);
 
 
     // which build this is, and the sample rate it is running at
@@ -810,21 +828,18 @@ void TubForgeMainView::paint(juce::Graphics& g)
     g.setFont(juce::FontOptions(11.0f));
     g.drawText(juce::String("v") + JucePlugin_VersionString + juce::String::fromUTF8("  \xc2\xb7  ")
                    + juce::String(processor_.getSampleRate() / 1000.0, 1) + " kHz",
-               18, 32, 200, 16, juce::Justification::left);
+               56, 32, 200, 16, juce::Justification::left);
 
-    // Simple IN / OUT level bars in header
-    auto drawMeter = [&](const juce::String& lbl, float db, int y) {          // IN above OUT, right of the tuner
-        g.setColour(kTextMuted);
-        g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
-        g.drawText(lbl, 488, y - 2, 28, 12, juce::Justification::left);
-        const float norm = juce::jlimit(0.0f, 1.0f, (db + 60.0f) / 60.0f);
-        g.setColour(juce::Colour(0xff0d1015));
-        g.fillRoundedRectangle(518.0f, static_cast<float>(y), 96.0f, 8.0f, 3.0f);
-        g.setColour(norm > 0.9f ? juce::Colours::red : kAccentCyan);
-        g.fillRoundedRectangle(518.0f, static_cast<float>(y), 96.0f * norm, 8.0f, 3.0f);
-    };
-    drawMeter("IN", inMeterDb_, 14);
-    drawMeter("OUT", outMeterDb_, 32);
+    // IN above OUT in a frame right of the tuner: a tube that glows with the level, and the peak in dB.  The program
+    // of its own shows them beside its STANDBY switch instead (StandaloneApp.cpp), and the tuner takes this place.
+    if (!isStandalone())
+    {
+        const juce::Rectangle<float> unit { static_cast<float>(meterX()), 5.0f, 150.0f, 44.0f };
+        tubforge::look::drawWell(g, unit);
+        auto rows = unit.reduced(9.0f, 3.0f);
+        tubforge::look::drawMeterRow(g, rows.removeFromTop(rows.getHeight() * 0.5f), "IN", inMeter_);
+        tubforge::look::drawMeterRow(g, rows, "OUT", outMeter_);
+    }
 
     if (gateShown_) return;                  // the Gate tab paints itself
 
@@ -847,17 +862,26 @@ void TubForgeMainView::paint(juce::Graphics& g)
 
     // Amp section panel background
     auto ampPanel = juce::Rectangle<int>(16, 526 + kBodyY, getWidth() - 32, 150);
-    g.setColour(kPanelBg);
-    g.fillRoundedRectangle(ampPanel.toFloat(), 8.0f);
-    g.setColour(kBorderCol);
-    g.drawRoundedRectangle(ampPanel.toFloat(), 8.0f, 1.0f);
+    g.setGradientFill(juce::ColourGradient(juce::Colour(0xff1c1c1f), 0.0f, static_cast<float>(ampPanel.getY()),
+                                           juce::Colour(0xff121214), 0.0f, static_cast<float>(ampPanel.getBottom()), false));
+    g.fillRoundedRectangle(ampPanel.toFloat(), 6.0f);
+    g.setColour(juce::Colour(0xff2c2c31));
+    g.drawRoundedRectangle(ampPanel.toFloat(), 6.0f, 1.0f);
+    for (auto pt : { ampPanel.getTopLeft().translated(8, 8), ampPanel.getTopRight().translated(-8, 8),
+                     ampPanel.getBottomLeft().translated(8, -8), ampPanel.getBottomRight().translated(-8, -8) })
+    {                                                         // the faceplate's screws
+        g.setColour(juce::Colour(0xff3a3a40));
+        g.fillEllipse(static_cast<float>(pt.x) - 3.0f, static_cast<float>(pt.y) - 3.0f, 6.0f, 6.0f);
+        g.setColour(juce::Colour(0xff151517));
+        g.drawLine(static_cast<float>(pt.x) - 2.0f, static_cast<float>(pt.y) + 2.0f, static_cast<float>(pt.x) + 2.0f, static_cast<float>(pt.y) - 2.0f, 1.0f);
+    }
 }
 
 void TubForgeMainView::resized()
 {
     // Header buttons
-    tuner_.setBounds(250, 5, 220, 44);
-    updatesBtn_.setBounds(128, 31, 116, 18);                  // right of "v0.1.11 · 48.0 kHz"
+    tuner_.setBounds(290, 5, (isStandalone() ? getWidth() - 16 : meterX() - 8) - 290, 44);   // the program has its meters beside STANDBY
+    updatesBtn_.setBounds(186, 17, 96, 20);                   // right of the name, small
     // second row: the program at the left, the tabs at the right in the order of the signal
     programBar_.setBounds(18, 60, 420, 26);
     {

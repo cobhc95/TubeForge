@@ -1,5 +1,5 @@
 #pragma once
-// The Reverb tab: on/off, the room (Room, Studio, Hall, Stadium), ten controls, the presets, and a picture of the
+// The Reverb tab: on/off, the room (Room, Studio, Hall, Arena: real recordings), ten controls, the presets, and a picture of the
 // room's decay (the energy over time, and how long each octave rings).
 #include <juce_gui_extra/juce_gui_extra.h>
 #include "RoomReverb.h"

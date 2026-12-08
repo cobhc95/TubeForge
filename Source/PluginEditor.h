@@ -9,6 +9,7 @@
 #include "UpdatesPanel.h"
 #include "ProgramBar.h"
 #include "reverb/ReverbPanel.h"
+#include "TubeLook.h"
 
 // The v1.2 window (drop zones, match graph with Match %, active-rig line, knobs) plus the v1.3 additions:
 // play buttons for the DI and the song, a button that removes the DI, and the song strip with one selected part.
@@ -151,8 +152,8 @@ private:
     tubforge::TunerStrip tuner_ { [this](float* d, int n) { return processor_.readTunerInput(d, n); },
                                   [this] { return processor_.getSampleRate(); }, processor_.apvts.state };
     juce::Label rigLabel_;                          // amp and cab, right of the status; the full line is its tooltip
-    // update check: "Updates" next to the version, orange "Update x.y.z" when a newer release is out (see UpdateCheck.h)
-    juce::TextButton updatesBtn_ { "Updates" };
+    // update check: CHECK UPDATE right of the name, orange "Update x.y.z" when a newer release is out (see UpdateCheck.h)
+    tubforge::look::RefreshButton updatesBtn_ { "Check update" };
     tubforge::updates::Fetch updateFetch_;
     bool updateFetchWasRunning_ = true;
     void refreshUpdatesButton();
@@ -170,6 +171,11 @@ private:
     float captureProgress_ = 0.0f;
     juce::String statusText_, lastProfileStatus_;
     juce::String rigBannerText_;
+    juce::SharedResourcePointer<tubforge::look::TubeLookAndFeel> lnf_;   // TubeLook.h: before the controls that use it
+    tubforge::look::TubeMeterState inMeter_, outMeter_;
+    int meterX() const { return getWidth() - 16 - 150; }    // the plugin's IN/OUT frame, at the header's right edge
+    bool isStandalone() const { return processor_.wrapperType == juce::AudioProcessor::wrapperType_Standalone; }
+    std::unique_ptr<juce::Drawable> logo_;      // the glowing valve, left of the title
     float inMeterDb_ = -60.0f;
     float outMeterDb_ = -60.0f;
     double lastSongSec_ = -1.0, lastDiSec_ = -1.0;

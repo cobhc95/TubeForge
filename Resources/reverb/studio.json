@@ -1,0 +1,31 @@
+{
+ "name": "studio",
+ "rt60": [
+  0.7121,
+  0.7639,
+  0.749,
+  0.7571,
+  0.8556,
+  0.751,
+  0.5029
+ ],
+ "bandsHz": [
+  125,
+  250,
+  500,
+  1000,
+  2000,
+  4000,
+  8000
+ ],
+ "earlyMs": 25.0,
+ "flatRt": 0.85555,
+ "lengthS": 3.138,
+ "recordedUntilS": 0.66,
+ "source": "rsoanu_felt_S1_R03x03y_fuma.wav",
+ "sourceRate": 48000,
+ "format": "fuma",
+ "place": "Recording studio of the ANU Research School of Physics, felt wall panels (treated)",
+ "credit": "RSoANU, Chesworth, Bastine, Abhayapala (2024), CC BY 4.0",
+ "slap": ""
+}

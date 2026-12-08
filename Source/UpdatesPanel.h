@@ -25,7 +25,7 @@ public:
         addAndMakeVisible(message_);
 
         note_.setFont(juce::FontOptions(11.0f));
-        note_.setColour(juce::Label::textColourId, juce::Colour(0xff94a3b8));
+        note_.setColour(juce::Label::textColourId, juce::Colour(0xff8a8a92));
         note_.setJustificationType(juce::Justification::topLeft);
         note_.setText("The check only reads the version number of the latest release on github.com, at most once a day "
                       "and only while this window is open. Nothing is downloaded or installed: updating is up to you.",
@@ -34,7 +34,7 @@ public:
 
         for (auto* b : { &openBtn_, &laterBtn_, &neverBtn_ })
         {
-            b->setColour(juce::TextButton::buttonColourId, juce::Colour(0xff242b38));
+            b->setColour(juce::TextButton::buttonColourId, juce::Colour(0xff1d1d20));
             b->setColour(juce::TextButton::textColourOffId, juce::Colour(0xffe2e8f0));
             addAndMakeVisible(*b);
         }
@@ -54,7 +54,7 @@ public:
         setSize(380, 236);
     }
 
-    void paint(juce::Graphics& g) override { g.fillAll(juce::Colour(0xff151a23)); }
+    void paint(juce::Graphics& g) override { g.fillAll(juce::Colour(0xff111113)); }
 
     void resized() override
     {

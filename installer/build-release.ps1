@@ -1,10 +1,10 @@
 ﻿# Builds the setup from a release build of the plugin:
-#   dist\TubeForge-<ver>-Setup.exe     (Inno Setup wizard: plugins, engine scripts, stock amps and presets; installs offline)
+#   dist\TubeForge-<ver>-Setup.exe     (Inno Setup wizard: plugins, the program, engine scripts, stock amps and presets; installs offline)
 #   dist\TubeForge-Captures-<ver>.zip  (the Captures pack on its own)
 # On a first install the setup also needs dist-runtime\TubeForge-Runtime-<n>.zip (Python, packages, separation model;
 # made by make-runtime-pack.ps1) in the same folder: upload that once, and again only when its number changes.
 # Needs Inno Setup 7 (ISCC.exe). First:
-#   cmake -S . -B build-release -DTUBFORGE_RELEASE=ON ; cmake --build build-release --config Release --target TubForge_VST3 TubeForgeGate_VST3
+#   cmake -S . -B build-release -DTUBFORGE_RELEASE=ON ; cmake --build build-release --config Release --target TubForge_VST3 TubeForgeGate_VST3 TubForge_Standalone
 # The version is the one in CMakeLists.txt (project VERSION), so the setup, the plugin and the tag always agree.
 # Also run by GitHub Actions (.github/workflows/release.yml) on every pushed version tag.
 param([string]$Version = "")
@@ -17,9 +17,10 @@ if (-not $Version) {
 }
 $vst3  = Join-Path $root "build-release\TubForge_artefacts\Release\VST3\TubeForge.vst3"
 $gate  = Join-Path $root "build-release\TubeForgeGate_artefacts\Release\VST3\TubeForge Gate.vst3"
+$app   = Join-Path $root "build-release\TubForge_artefacts\Release\Standalone\TubeForge.exe"
 $dist  = Join-Path $root "dist"
 if (-not (Test-Path (Join-Path $root "Captures\Amps\*.nam"))) { throw "Captures\Amps has no amps: the setup would install none" }
-foreach ($p in $vst3, $gate) { if (-not (Test-Path $p)) { throw "Release plugin not found: $p (build it first, see the top of this script)" } }
+foreach ($p in $vst3, $gate, $app) { if (-not (Test-Path $p)) { throw "Release build not found: $p (build it first, see the top of this script)" } }
 
 $iscc = @($env:ISCC, "$env:LOCALAPPDATA\Programs\Inno Setup 7\ISCC.exe", "$env:ProgramFiles\Inno Setup 7\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 7\ISCC.exe") |
         Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
@@ -32,7 +33,7 @@ New-Item -ItemType Directory -Force $dist | Out-Null
 $stage  = Join-Path $dist "stage"
 $engine = Join-Path $stage "TubeForge Engine"
 New-Item -ItemType Directory -Force (Join-Path $engine "Tools"), (Join-Path $engine "Models") | Out-Null
-Copy-Item $vst3, $gate $stage -Recurse
+Copy-Item $vst3, $gate, $app $stage -Recurse
 foreach ($f in "tubforge_engine.py", "find_riff.py", "articulation.py", "tf_metrics.py", "tone_level.py", "trust_mask.py",
                 "amp_clean.py", "amp_finetune.py", "fizz_meter.py", "real_cab.py", "chord_meter.py") {
     Copy-Item (Join-Path $root "Tools\$f") (Join-Path $engine "Tools")

@@ -1,13 +1,14 @@
 #include "TunerStrip.h"
+#include "../TubeLook.h"
 
 namespace tubforge
 {
 namespace
 {
-const juce::Colour kWell   { 0xff0d1015 };
-const juce::Colour kBorder { 0xff2c3342 };
+const juce::Colour kWell   { 0xff070707 };
+const juce::Colour kBorder { 0xff2a2a2f };
 const juce::Colour kText   { 0xfff1f5f9 };
-const juce::Colour kMuted  { 0xff94a3b8 };
+const juce::Colour kMuted  { 0xff8a8a92 };
 const juce::Colour kGreen  { 0xff22c55e };
 const juce::Colour kOrange { 0xfff97316 };
 const char* kNames[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
@@ -18,6 +19,7 @@ class TunerSettings : public juce::Component
 public:
     explicit TunerSettings(juce::ValueTree s) : s_(s)
     {
+        setLookAndFeel(&lnf_.getObject());          // a call-out box is not inside the editor: it needs the look itself
         title_.setText("TUNER", juce::dontSendNotification);
         title_.setFont(juce::FontOptions(12.0f, juce::Font::bold));
         title_.setColour(juce::Label::textColourId, kText);
@@ -49,7 +51,7 @@ public:
 
         for (auto* sl : { &win_, &a4_ })
         {
-            sl->setColour(juce::Slider::trackColourId, kGreen);
+            sl->setColour(juce::Slider::trackColourId, kOrange);
             sl->setColour(juce::Slider::backgroundColourId, kBorder);
             sl->setColour(juce::Slider::thumbColourId, kText);
             sl->setColour(juce::Slider::textBoxTextColourId, kText);
@@ -60,7 +62,7 @@ public:
         const std::pair<juce::TextButton*, double> presets[] = { { &guitar_, 40.0 }, { &ext_, 70.0 }, { &bass_, 120.0 } };
         for (auto [b, ms] : presets)
         {
-            b->setColour(juce::TextButton::buttonColourId, juce::Colour(0xff242b38));
+            b->setColour(juce::TextButton::buttonColourId, juce::Colour(0xff1d1d20));
             b->setColour(juce::TextButton::textColourOffId, kText);
             b->onClick = [this, ms] { win_.setValue(ms); };
             addAndMakeVisible(*b);
@@ -75,8 +77,9 @@ public:
         addAndMakeVisible(note_);
         setSize(300, 196);
     }
+    ~TunerSettings() override { setLookAndFeel(nullptr); }
 
-    void paint(juce::Graphics& g) override { g.fillAll(juce::Colour(0xff20252f)); }
+    void paint(juce::Graphics& g) override { g.fillAll(juce::Colour(0xff1d1d20)); }
 
     void resized() override
     {
@@ -101,6 +104,7 @@ private:
     juce::Label title_, winLbl_, a4Lbl_, note_;
     juce::Slider win_, a4_;
     juce::TextButton guitar_ { "Guitar" }, ext_ { "7/8-string" }, bass_ { "Bass" };
+    juce::SharedResourcePointer<tubforge::look::TubeLookAndFeel> lnf_;
 };
 } // namespace
 

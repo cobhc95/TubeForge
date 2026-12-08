@@ -1,0 +1,31 @@
+{
+ "name": "room",
+ "rt60": [
+  0.655,
+  0.7999,
+  0.8739,
+  0.9445,
+  0.9774,
+  0.8869,
+  0.5623
+ ],
+ "bandsHz": [
+  125,
+  250,
+  500,
+  1000,
+  2000,
+  4000,
+  8000
+ ],
+ "earlyMs": 25.0,
+ "flatRt": 0.97745,
+ "lengthS": 3.54,
+ "recordedUntilS": 0.708,
+ "source": "rsoanu_wood_S1_R03x03y_fuma.wav",
+ "sourceRate": 48000,
+ "format": "fuma",
+ "place": "Recording studio of the ANU Research School of Physics, wood wall panels (live)",
+ "credit": "RSoANU, Chesworth, Bastine, Abhayapala (2024), CC BY 4.0",
+ "slap": ""
+}

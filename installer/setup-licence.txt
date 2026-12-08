@@ -5,8 +5,11 @@ Source code: https://github.com/cobhc95/TubeForge
 
 What this setup installs, and under which licence:
 
-- The TubeForge and TubeForge Gate plugins and the capture engine: AGPL-3.0. They are built with JUCE (AGPL-3.0)
-  and play amps with Neural Amp Modeler (MIT).
+- The TubeForge and TubeForge Gate plugins, the TubeForge program and the capture engine: AGPL-3.0. They are built
+  with JUCE (AGPL-3.0) and play amps with Neural Amp Modeler (MIT).
+
+- The TubeForge program's ASIO support: built with the Steinberg ASIO SDK, used under the GNU GPL v3 option of its
+  licence. ASIO is a trademark of Steinberg Media Technologies GmbH.
 
 - The 41 stock amp captures and the stock presets (TubeForge Engine\Captures): Neural Amp Modeler captures made by
   members of the NAM community, collected in https://github.com/pelennor2170/NAM_models, under the GNU GPL v3.
@@ -15,6 +18,15 @@ What this setup installs, and under which licence:
 - The engine runtime (TubeForge-Runtime zip): Python 3.12 (PSF licence), the Python packages the engine uses (each
   under its own licence, kept in its *.dist-info folder; among them PyTorch, BSD-3-Clause, and audio-separator, MIT)
   and the BS-RoFormer-SW guitar separation model (MIT).
+
+- The reverb's four rooms (built into the TubeForge plugin): impulse responses recorded in real spaces, under the
+  Creative Commons Attribution 4.0 licence (https://creativecommons.org/licenses/by/4.0/), modified for TubeForge
+  (made stereo, direct sound removed, tail continued below the noise floor, slap echoes added to the Arena):
+    Room and Studio: RSoANU dataset, J. Chesworth, A. Bastine, T. Abhayapala, Australian National University (2024),
+      https://doi.org/10.5281/zenodo.10720345
+    Hall and Arena: Open Database of Spatial Room Impulse Responses at Detmold University of Music,
+      S. V. Amengual Gari, B. Sahin, D. Eddy, M. Kob (2020), https://doi.org/10.5281/zenodo.4116247
+  Details: Resources/reverb/CREDITS.md in the source code.
 
 No cabinet IRs are shipped: the cabinet of every capture is computed from the recording itself.
 

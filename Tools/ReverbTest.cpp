@@ -28,37 +28,76 @@ int runReverbTest(int argc, char** argv)
     out.createDirectory();
     const double sr = 48000.0;
 
-    struct Case { const char* name; Settings s; };
+    struct Case { const char* name; Settings s; double rate = 48000.0; };
     std::vector<Case> cases;
-    auto mk = [](int type, float decay, float size, float pre, float damp) {
-        Settings s; s.type = type; s.decayS = decay; s.size = size; s.preDelayMs = pre; s.damping = damp; return s;
+    auto mk = [](int type, float decay, float size, float pre, float high, float bass = 1.0f) {
+        Settings s; s.type = type; s.decay = decay; s.size = size; s.preDelayMs = pre; s.highDecay = high; s.bassDecay = bass;
+        s.lowCutHz = 20.0f; s.highCutHz = 20000.0f; return s;
     };
-    cases.push_back({ "room-small", mk(kRoom, 0.6f, 0.4f, 3.0f, 0.5f) });
-    cases.push_back({ "studio", mk(kStudio, 0.8f, 0.65f, 8.0f, 0.45f) });
-    cases.push_back({ "hall-concert", mk(kHall, 2.4f, 0.6f, 22.0f, 0.4f) });
-    cases.push_back({ "hall-cathedral", mk(kHall, 5.0f, 1.0f, 35.0f, 0.3f) });
-    cases.push_back({ "stadium", mk(kStadium, 4.5f, 0.7f, 45.0f, 0.45f) });
-    cases.push_back({ "longest", mk(kStadium, 12.0f, 1.0f, 200.0f, 0.0f) });
+    cases.push_back({ "room", mk(kRoom, 1.0f, 0.5f, 0.0f, 1.0f) });
+    cases.push_back({ "studio", mk(kStudio, 1.0f, 0.5f, 0.0f, 1.0f) });
+    cases.push_back({ "hall", mk(kHall, 1.0f, 0.5f, 0.0f, 1.0f) });
+    cases.push_back({ "arena", mk(kArena, 1.0f, 0.5f, 0.0f, 1.0f) });
+    cases.push_back({ "hall-short", mk(kHall, 0.5f, 0.5f, 0.0f, 1.0f) });
+    cases.push_back({ "hall-long", mk(kHall, 2.0f, 0.5f, 0.0f, 1.0f) });
+    cases.push_back({ "hall-dark", mk(kHall, 1.0f, 0.5f, 0.0f, 0.5f, 1.5f) });
+    cases.push_back({ "hall-big", mk(kHall, 1.0f, 1.0f, 30.0f, 1.0f) });
+    cases.push_back({ "room-small", mk(kRoom, 0.8f, 0.0f, 0.0f, 1.0f) });
+    cases.push_back({ "hall-44k", mk(kHall, 1.0f, 0.5f, 0.0f, 1.0f), 44100.0 });
+    cases.push_back({ "arena-96k", mk(kArena, 2.0f, 1.0f, 200.0f, 1.5f, 2.0f), 96000.0 });
     bool ok = true;
+    for (int t = 0; t < kNumTypes; ++t)
+        if (const auto* r = recording(t))
+            std::cout << typeNames()[t] << ": " << r->place << " (" << juce::String(r->ir.getNumSamples() / r->sampleRate, 2) << " s)\n";
+        else { std::cout << typeNames()[t] << ": NO RECORDING\n"; ok = false; }
+    const float bandHz[] = { 125.0f, 250.0f, 500.0f, 1000.0f, 2000.0f, 4000.0f, 8000.0f };
     for (const auto& c : cases)
     {
+        const double rate = c.rate;
         const auto t0 = std::chrono::steady_clock::now();
-        auto ir = makeImpulseResponse(c.s, sr);
+        auto ir = makeImpulseResponse(c.s, rate);
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         if (!ir.valid()) { std::cout << c.name << ": NO IR\n"; ok = false; continue; }
         double e0 = 0, e1 = 0; bool finite = true;
-        for (int i = 0; i < ir.buffer.getNumSamples(); ++i)
+        const int n = ir.buffer.getNumSamples();
+        for (int i = 0; i < n; ++i)
         {
             const float l = ir.buffer.getSample(0, i), r = ir.buffer.getSample(1, i);
             finite = finite && std::isfinite(l) && std::isfinite(r);
             e0 += l * l; e1 += r * r;
         }
-        std::cout << c.name << ": " << juce::String(ms, 0) << " ms, " << juce::String(ir.buffer.getNumSamples() / sr, 2) << " s, energy L "
-                  << juce::String(e0, 3) << " R " << juce::String(e1, 3) << ", RT60 125 Hz..8 kHz:";
+        std::cout << c.name << ": " << juce::String(ms, 0) << " ms, " << juce::String(n / rate, 2) << " s, energy L "
+                  << juce::String(e0, 3) << " R " << juce::String(e1, 3) << (finite ? "" : "  NOT FINITE") << "\n   RT60 wanted   :";
         for (float v : ir.decayPerBand) std::cout << " " << juce::String(v, 2);
-        std::cout << (finite ? "" : "  NOT FINITE") << "\n";
+        // what it really does: T20 per octave on the finished IR (Schroeder), left and right summed
+        std::cout << "\n   RT60 measured :";
+        for (int b = 0; b < 7; ++b)
+        {
+            auto co = juce::dsp::IIR::Coefficients<float>::makeBandPass(rate, bandHz[b], 1.4142f);
+            juce::dsp::IIR::Filter<float> f1(co), f2(co);
+            std::vector<double> edc(static_cast<size_t>(n));
+            for (int i = 0; i < n; ++i)
+            {
+                const double y = f2.processSample(f1.processSample(ir.buffer.getSample(0, i) + ir.buffer.getSample(1, i)));
+                edc[static_cast<size_t>(i)] = y * y;
+            }
+            for (int i = n - 2; i >= 0; --i) edc[static_cast<size_t>(i)] += edc[static_cast<size_t>(i + 1)];
+            int i5 = -1, i25 = -1;
+            for (int i = 0; i < n; ++i)
+            {
+                const double db = 10.0 * std::log10(edc[static_cast<size_t>(i)] / edc[0] + 1e-30);
+                if (i5 < 0 && db <= -5.0) i5 = i;
+                if (i25 < 0 && db <= -25.0) { i25 = i; break; }
+            }
+            const double rt = (i5 >= 0 && i25 > i5) ? 3.0 * (i25 - i5) / rate : 0.0;
+            const double want = ir.decayPerBand[static_cast<size_t>(b)];
+            std::cout << " " << juce::String(rt, 2);
+            // judged in the bands that matter, on rooms long enough for a T20 to mean something
+            if (want > 0.3 && b >= 1 && b <= 5 && std::abs(rt / want - 1.0) > 0.25) { std::cout << "(!)"; ok = false; }
+        }
+        std::cout << "\n";
         ok = ok && finite;
-        writeWav(out.getChildFile(juce::String("ir-") + c.name + ".wav"), ir.buffer, sr);
+        writeWav(out.getChildFile(juce::String("ir-") + c.name + ".wav"), ir.buffer, rate);
     }
 
     // ---- the plugin with the reverb off and on
@@ -96,7 +135,7 @@ int runReverbTest(int argc, char** argv)
         proc.setPlayConfigDetails(2, 2, sr, block);
         auto set = [&](const char* id, float v) { if (auto* p = proc.apvts.getParameter(id)) p->setValueNotifyingHost(p->convertTo0to1(v)); };
         set("rvOn", reverbOn ? 1.0f : 0.0f);
-        set("rvType", static_cast<float>(kHall)); set("rvDecay", 2.4f); set("rvMix", 28.0f); set("rvPreDelay", 22.0f);
+        set("rvType", static_cast<float>(kHall)); set("rvTime", 100.0f); set("rvMix", 28.0f); set("rvPreDelay", 10.0f);
         proc.prepareToPlay(sr, block);
         if (reverbOn)
         {

@@ -102,7 +102,7 @@ public:
     PresetRow(juce::AudioProcessorValueTreeState& state, juce::StringArray ids, juce::String kind, juce::String label, bool withStartup)
         : state_(state), ids_(std::move(ids)), kind_(std::move(kind)), label_(std::move(label)), withStartup_(withStartup)
     {
-        const juce::Colour bg(0xff242b38), text(0xfff1f5f9);
+        const juce::Colour bg(0xff1d1d20), text(0xfff1f5f9);
         box_.setColour(juce::ComboBox::backgroundColourId, bg);
         box_.setColour(juce::ComboBox::textColourId, text);
         box_.setTextWhenNothingSelected(label_);
@@ -168,8 +168,8 @@ private:
         const auto n = current();
         const bool on = n.isNotEmpty() && presetstore::startupName(kind_) == n;
         startBtn_.setButtonText(on ? "On startup: yes" : "Use on startup");
-        startBtn_.setColour(juce::TextButton::buttonColourId, on ? juce::Colour(0xfff97316) : juce::Colour(0xff242b38));
-        startBtn_.setColour(juce::TextButton::textColourOffId, on ? juce::Colour(0xff111318) : juce::Colour(0xfff1f5f9));
+        startBtn_.setColour(juce::TextButton::buttonColourId, on ? juce::Colour(0xfff97316) : juce::Colour(0xff1d1d20));
+        startBtn_.setColour(juce::TextButton::textColourOffId, on ? juce::Colour(0xff0c0c0d) : juce::Colour(0xfff1f5f9));
     }
 
     void askName()

@@ -1,0 +1,31 @@
+{
+ "name": "hall",
+ "rt60": [
+  2.1654,
+  2.2495,
+  2.2337,
+  2.3838,
+  2.0624,
+  1.7584,
+  1.1576
+ ],
+ "bandsHz": [
+  125,
+  250,
+  500,
+  1000,
+  2000,
+  4000,
+  8000
+ ],
+ "earlyMs": 80.0,
+ "flatRt": 2.38377,
+ "lengthS": 8.541,
+ "recordedUntilS": 2.19,
+ "source": "C1S1R2_RevC3.wav",
+ "sourceRate": 48000,
+ "format": "stereo",
+ "place": "Konzerthaus Detmold, seat 163, symphonic acoustics (about 2 s)",
+ "credit": "Detmold SRIR database, Amengual Gari et al. (2020), CC BY 4.0",
+ "slap": ""
+}

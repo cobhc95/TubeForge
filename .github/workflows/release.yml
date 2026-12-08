@@ -57,7 +57,7 @@ jobs:
         run: |
           cmake -S . -B build-release -A x64 -DTUBFORGE_RELEASE=ON
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cmake --build build-release --config Release --target TubForge_VST3 TubeForgeGate_VST3 --parallel
+          cmake --build build-release --config Release --target TubForge_VST3 TubeForgeGate_VST3 TubForge_Standalone --parallel
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Build the setup

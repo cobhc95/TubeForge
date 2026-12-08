@@ -372,6 +372,22 @@ void TubForgeAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
     }
     }
 
+    // the Windows volume, for the program of its own (setListenGain); ramped over the block, so a change never clicks
+    {
+        const float target = listenGain_.load(std::memory_order_relaxed);
+        if (target != 1.0f || listenGainNow_ != 1.0f)
+        {
+            const float from = listenGainNow_, step = (target - from) / static_cast<float>(juce::jmax(1, numSamples));
+            for (int ch = 0; ch < juce::jmin(numOutCh, buffer.getNumChannels()); ++ch)
+            {
+                float* d = buffer.getWritePointer(ch);
+                for (int i = 0; i < numSamples; ++i)
+                    d[i] *= from + step * static_cast<float>(i + 1);
+            }
+            listenGainNow_ = target;
+        }
+    }
+
     tunerWrite_.store(tw, std::memory_order_release);
 
     if (recording)
@@ -2067,7 +2083,7 @@ bool TubForgeAudioProcessor::loadProgram(const juce::String& name)
     apvts.state.setProperty("programName", name, nullptr);
     std::lock_guard<std::mutex> sl(statusMutex_);
     currentPresetName_ = ampPreset;
-    captureStatus_ = "Program loaded: " + name;
+    captureStatus_ = "Preset loaded: " + name;
     return true;
 }
 
