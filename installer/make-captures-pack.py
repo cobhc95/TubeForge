@@ -44,7 +44,8 @@ with open(os.path.join(pack, "CREDITS.txt"), "w", encoding="utf-8") as f:
     for a in amps:
         f.write("%-40s %-12s %s\n" % (a["name"], a["author"], a["file"]))
     f.write("\nThe stock presets in Presets each contain one of these captures (Peavey 6505+ Red MXR Drive V2 by Helga B;\n")
-    f.write("KSR Ceres Purple by Jason Z; both trained further by the TubeForge engine), so they are under the GPL v3 too.\n")
+    f.write("KSR Ceres Purple by Jason Z; Driftwood Purple Nightmare TS by Luis R; Mesa Mark IV Lead by Roman A;\n")
+    f.write("all trained further by the TubeForge engine), so they are under the GPL v3 too.\n")
 
 with open(os.path.join(pack, "README.txt"), "w", encoding="utf-8") as f:
     f.write("TubeForge Captures\n\n")

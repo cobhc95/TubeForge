@@ -739,9 +739,13 @@ void TubForgeMainView::timerCallback()
     songPlayBtn_.setEnabled(lastSongSec_ > 0.0);
     clearDiBtn_.setVisible(!gateShown_ && lastDiSec_ > 0.0 && !processor_.isRecordingDi());
 
+    if (processor_.isDiRecordingFull())
+        processor_.stopDiRecording();                       // the minute is used up: keep the recording
     if (processor_.isRecordingDi())
     {
-        recordDiBtn_.setButtonText("STOP (" + juce::String(processor_.getRecordedDiSeconds(), 1) + "s)");
+        const int s = static_cast<int>(processor_.getRecordedDiSeconds()), mx = static_cast<int>(TubForgeAudioProcessor::kMaxDiRecordSec);
+        recordDiBtn_.setButtonText("STOP " + juce::String(s / 60) + ":" + juce::String(s % 60).paddedLeft('0', 2)
+                                   + " / " + juce::String(mx / 60) + ":" + juce::String(mx % 60).paddedLeft('0', 2));
         recordDiBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(0xffdc2626));
     }
     else

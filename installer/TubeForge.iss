@@ -238,6 +238,32 @@ begin
   Result := RuntimeNeeded;
 end;
 
+// A DAW or the program that has TubeForge open locks its files, and the setup would fail half-way, after it has
+// already removed the old engine runtime. A loaded file can still be renamed: move each one aside first, so the new
+// one installs next to it (the open DAW keeps the old one until it restarts). If even that fails, stop here,
+// before anything is removed.
+function MoveAside(F: String): Boolean;
+begin
+  Result := True;
+  if not FileExists(F) then Exit;
+  DeleteFile(F + '.old');                                  // a leftover from a previous update, if no longer in use
+  if FileExists(F + '.old') then Result := RenameFile(F, F + '.old2')
+  else Result := RenameFile(F, F + '.old');
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  V: String;
+begin
+  Result := '';
+  V := Vst3Dir('');
+  if not (MoveAside(V + '\TubeForge.vst3\Contents\x86_64-win\TubeForge.vst3') and
+          MoveAside(V + '\TubeForge Gate.vst3\Contents\x86_64-win\TubeForge Gate.vst3') and
+          MoveAside(ProgramDir('') + '\TubeForge.exe')) then
+    Result := 'TubeForge is open in another program (your DAW or the TubeForge program), so its files cannot be replaced.' + #13#10 +
+              'Close it and run the setup again. Nothing was changed.';
+end;
+
 function InitializeSetup(): Boolean;
 begin
   RuntimeNeeded := RuntimeMissing();

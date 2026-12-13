@@ -44,8 +44,13 @@ if (-not (Test-Path $py)) { throw "Python did not unpack into $stage\python" }
 
 # 2. Packages
 Step "Installing the engine's Python packages"
-& $py -m pip install --disable-pip-version-check --no-warn-script-location -r (Join-Path $root "installer\requirements.txt")
+# --no-deps: requirements.txt pins every package the engine needs, and only those.  Left to itself pip would also pull
+# in diffq-fixed, which audio-separator lists for its Demucs models only (TubeForge uses BS-RoFormer) and which is
+# CC BY-NC 4.0, a non-commercial licence that cannot ship in an AGPL-3.0 release.
+& $py -m pip install --disable-pip-version-check --no-warn-script-location --no-deps -r (Join-Path $root "installer\requirements.txt")
 if ($LASTEXITCODE -ne 0) { throw "Installing the Python packages failed (pip exit code $LASTEXITCODE)." }
+& $py -c "import importlib.util, sys; sys.exit(1 if importlib.util.find_spec('diffq') else 0)"
+if ($LASTEXITCODE -ne 0) { throw "diffq is installed (CC BY-NC 4.0, must not ship)." }
 Get-ChildItem (Join-Path $stage "python") -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force
 
 # 3. Separation model

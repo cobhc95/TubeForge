@@ -47,7 +47,7 @@ You need: 💻 Windows 10 or 11 (64-bit) and 🔌 an audio interface for your gu
 | | File | Size | |
 |---|---|---|---|
 | 🟠 | **TubeForge-Setup.exe** | about 14 MB | the setup |
-| 📦 | **TubeForge-Runtime-1.zip** | about 800 MB | what the capture engine runs on (only needed the first time) |
+| 📦 | **TubeForge-Runtime-2.zip** | about 800 MB | what the capture engine runs on (only needed the first time) |
 
 Both land in your **Downloads** folder, which is exactly where they should be:
 
@@ -76,7 +76,7 @@ Download only **TubeForge-Setup.exe** from the **[latest release](https://github
 
 | Problem | Fix |
 |---|---|
-| The setup says it can't find the runtime | Put `TubeForge-Runtime-1.zip` in the **same folder** as the setup (both in Downloads is fine), and don't unzip it. A browser's renamed copy such as `TubeForge-Runtime-1 (1).zip` works too. |
+| The setup says it can't find the runtime | Put `TubeForge-Runtime-2.zip` in the **same folder** as the setup (both in Downloads is fine), and don't unzip it. A browser's renamed copy such as `TubeForge-Runtime-2 (1).zip` works too. |
 | My DAW doesn't show TubeForge | Rescan plugins. The setup puts them in `%LOCALAPPDATA%\Programs\Common\VST3`, unless you chose another folder. |
 | I hear nothing in the program | Check that **STANDBY** is flipped to **ON**, and that the right input is chosen under **AUDIO**. The **IN** meter shows if your guitar is coming in. |
 | It's too quiet or too loud | The program follows your Windows volume. |
@@ -92,7 +92,7 @@ To uninstall: Windows **Settings > Apps > Installed apps > TubeForge**. Your cap
 1. **Your DI.** Load a recording of your clean guitar playing the riff (or record it straight into the plugin with REC DI). The play button lets you hear it through the current rig, and the × removes it.
 2. **The song.** Load the mixed song (wav, mp3, flac). TubeForge finds where your riff is in the song and selects that part (15 to 45 seconds). Drag the edges or the whole part to choose another one; the play button plays the selected part.
 3. **Capture tone.** The guitar of the selected part is separated with BS-RoFormer, the closest amp is chosen from a bank of community [NAM](https://github.com/sdatkinson/neural-amp-modeler) captures (how clearly it plays chords counts too, see Chords and top end), and the cabinet and tone are matched to the record. The graph shows the record (orange) against your capture (blue) with a match percentage.
-4. **Play.** Every capture is saved as a preset under `Documents\TubeForge\Presets`. Two stock presets come with it (Killswitch Engage, *Atonement*; Bullet For My Valentine, *Scream Aim Fire*). Nine knobs (input, amp gate, gain, tight, bass, mid, treble, presence, output) adjust it.
+4. **Play.** Every capture is saved as a preset under `Documents\TubeForge\Presets`. Four stock presets come with it (Killswitch Engage, *Atonement*; Bullet For My Valentine, *Scream Aim Fire*; As I Lay Dying, *The Darkest Nights*; Kalmah, *Swamplord*). Nine knobs (input, amp gate, gain, tight, bass, mid, treble, presence, output) adjust it.
 
 ![Song part and match graph](docs/screenshots/song-part-and-match.png)
 
@@ -243,11 +243,12 @@ Releases are built by GitHub Actions (`.github/workflows/release.yml`): raise `V
 TubeForge is released under the [GNU AGPL-3.0](LICENSE), as JUCE requires for open-source projects.
 Third-party parts keep their own licences:
 
-- **Bundled:** the 41 stock amp captures in `Captures/Amps`, made by members of the Neural Amp Modeler community and collected in [pelennor2170/NAM_models](https://github.com/pelennor2170/NAM_models), under the GPL-3.0 (`Captures/COPYING.txt`; who made each one is in `Captures/CREDITS.txt`). The two stock presets each contain one of them, so they are GPL-3.0 too.
+- **Bundled:** the 41 stock amp captures in `Captures/Amps`, made by members of the Neural Amp Modeler community and collected in [pelennor2170/NAM_models](https://github.com/pelennor2170/NAM_models), under the GPL-3.0 (`Captures/COPYING.txt`; who made each one is in `Captures/CREDITS.txt`). The four stock presets each contain one of them, so they are GPL-3.0 too.
 - **Bundled:** the reverb's four rooms in `Resources/reverb`, impulse responses recorded by the RSoANU (Australian National University) and Detmold University of Music research teams, under CC BY 4.0, modified as described in [Resources/reverb/CREDITS.md](Resources/reverb/CREDITS.md).
-- **Bundled in the runtime pack** (`TubeForge-Runtime-<n>.zip`): Python 3.12 ([python-build-standalone](https://github.com/astral-sh/python-build-standalone), PSF licence), the packages in `installer/requirements.txt` (each under its own licence, kept in its `*.dist-info` folder), [audio-separator](https://github.com/nomadkaraoke/python-audio-separator) (MIT) and the BS-RoFormer-SW guitar separation model (MIT).
+- **Bundled in the runtime pack** (`TubeForge-Runtime-<n>.zip`): Python 3.12 ([python-build-standalone](https://github.com/astral-sh/python-build-standalone), PSF licence), the packages in `installer/requirements.txt` (each under its own licence, kept in its `*.dist-info` folder), [audio-separator](https://github.com/nomadkaraoke/python-audio-separator) (MIT) and the BS-RoFormer-SW guitar separation model (its author publishes it for free download without stating a licence).
 - [JUCE](https://juce.com) (AGPL-3.0) and [Neural Amp Modeler](https://github.com/sdatkinson/neural-amp-modeler).
 - **Bundled:** the program's ASIO support is built with Steinberg's ASIO SDK 2.3 (`external/asiosdk`), used under the GPL-3.0 option of its licence (`external/asiosdk/LICENSE.txt`). ASIO is a trademark of Steinberg Media Technologies GmbH.
+- Amp and brand names (Mesa/Boogie, Marshall, Peavey, EVH, Vox, ENGL, Orange and others) are trademarks of their owners, used only to describe what each capture was made from; TubeForge is not affiliated with or endorsed by them.
 
 No cabinet IRs are used or shipped: the cabinet of every capture is computed from the record itself.
 

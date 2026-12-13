@@ -141,7 +141,11 @@ int runReverbTest(int argc, char** argv)
         {
             const auto t0 = std::chrono::steady_clock::now();
             while (!proc.isReverbReady() && std::chrono::steady_clock::now() - t0 < std::chrono::seconds(30))
-                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            {   // the IR is installed on the audio thread, so audio runs (silence) while it is waited for
+                juce::AudioBuffer<float> s(2, block); s.clear(); juce::MidiBuffer mb;
+                proc.processBlock(s, mb);
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
             std::cout << "reverb ready after " << juce::String(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(), 0)
                       << " ms (settings settle 120 ms first)\n";
             if (!proc.isReverbReady()) { ok = false; return; }

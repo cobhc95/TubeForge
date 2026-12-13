@@ -75,6 +75,8 @@ public:
     void clearDi();                             // remove the DI (a file or a recording added by accident)
     void clearSong();
     bool isRecordingDi() const noexcept { return isRecordingDi_.load(); }
+    static constexpr double kMaxDiRecordSec = 60.0;      // REC DI keeps up to 1 minute (a capture uses the first 45 s), then stops and keeps it
+    bool isDiRecordingFull() const noexcept { return isRecordingDi_.load() && recWritePos_.load() >= recBuffer_.size(); }
     float getRecordedDiSeconds() const noexcept;
 
     // Previews: the DI through the rig (replaces the live input), or the selected part of the song straight out.

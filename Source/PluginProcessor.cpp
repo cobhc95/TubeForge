@@ -95,11 +95,11 @@ void TubForgeAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBloc
         tubforge::fitCabToRate(activeProfile_, currentSampleRate_);     // matched cabinet rebuilt for the host's rate
         adoptActiveProfile();
     }
-    // The 60 s REC DI buffer is allocated when REC DI is first pressed (startDiRecording, message thread), not for
+    // The REC DI buffer (kMaxDiRecordSec) is allocated when REC DI is first pressed (startDiRecording, message thread), not for
     // every instance; here it only follows a change of sample rate while a recording is running.
     if (isRecordingDi_.load())
-        recBuffer_.assign(static_cast<size_t>(currentSampleRate_ * 60.0), 0.0f);
-    else if (recBuffer_.size() != static_cast<size_t>(currentSampleRate_ * 60.0))
+        recBuffer_.assign(static_cast<size_t>(currentSampleRate_ * kMaxDiRecordSec), 0.0f);
+    else if (recBuffer_.size() != static_cast<size_t>(currentSampleRate_ * kMaxDiRecordSec))
         std::vector<float>().swap(recBuffer_);
     recWritePos_.store(0);
 
@@ -392,9 +392,7 @@ void TubForgeAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
 
     if (recording)
     {
-        recWritePos_.store(recPos);
-        if (recPos >= recCap)
-            isRecordingDi_.store(false);
+        recWritePos_.store(recPos);    // full: the flag stays on, so the window stops it and keeps what was recorded
     }
 
     inputLevelDb_.store(20.0f * std::log10(inPeak + 1e-5f));
@@ -496,7 +494,7 @@ bool TubForgeAudioProcessor::loadTargetFile(const juce::File& file, juce::String
 void TubForgeAudioProcessor::startDiRecording()
 {
     // the audio thread looks at the buffer only while the flag is set, so it can be allocated here first
-    const auto need = static_cast<size_t>(hostRate_.load() * 60.0);
+    const auto need = static_cast<size_t>(hostRate_.load() * kMaxDiRecordSec);
     if (!isRecordingDi_.load() && recBuffer_.size() != need)
         recBuffer_.assign(need, 0.0f);
     recWritePos_.store(0);
@@ -516,7 +514,7 @@ void TubForgeAudioProcessor::stopDiRecording()
         diSourceFile_ = juce::File();
         diIsLiveRecording_ = true;
         const double dur = static_cast<double>(n) / hostRate_.load();
-        diLabel_ = "Recorded Live DI (" + juce::String(dur, 1) + "s)";
+        diLabel_ = "Recorded Live DI (" + juce::String(dur, 1) + "s" + (dur > kMaxSelectionSec ? ", the first 45 s are used)" : ")");
     }
     if (n >= 4096)
     {
@@ -1100,8 +1098,15 @@ void TubForgeAudioProcessor::startCapture(tubforge::TargetMode mode, bool fastEn
                     }
                 }
             }
-            // Fall through to the fast C++ matcher only when the Python engine cannot be found
-            setStatus(0.05f, "The neural engine was not found - using the fast built-in matcher instead...");
+            // The full capture (NAM amp, noise training, clean-amp step) needs the engine. Never fall back quietly to the
+            // fast matcher: its result has no amp model and is not trained on noise, so it would pass for a broken capture.
+            setStatus(1.0f, !tgtFile.existsAsFile()
+                                ? juce::String("The capture failed - the song file could not be read. Load it again, then capture.")
+                                : juce::String("The capture failed - the capture engine is missing or damaged (")
+                                      + (script.existsAsFile() ? "no Python runtime" : "no engine script")
+                                      + "). Run the TubeForge setup again with the runtime pack next to it.");
+            isCapturing_.store(false);
+            return;
         }
 
         auto result = tubforge::ToneMatcher::captureTone(

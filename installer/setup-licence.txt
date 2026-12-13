@@ -10,6 +10,8 @@ What this setup installs, and under which licence:
 
 - The TubeForge program's ASIO support: built with the Steinberg ASIO SDK, used under the GNU GPL v3 option of its
   licence. ASIO is a trademark of Steinberg Media Technologies GmbH.
+  Amp and brand names are trademarks of their owners, used only to describe what
+  each capture was made from; TubeForge is not affiliated with or endorsed by them.
 
 - The 41 stock amp captures and the stock presets (TubeForge Engine\Captures): Neural Amp Modeler captures made by
   members of the NAM community, collected in https://github.com/pelennor2170/NAM_models, under the GNU GPL v3.
@@ -17,7 +19,8 @@ What this setup installs, and under which licence:
 
 - The engine runtime (TubeForge-Runtime zip): Python 3.12 (PSF licence), the Python packages the engine uses (each
   under its own licence, kept in its *.dist-info folder; among them PyTorch, BSD-3-Clause, and audio-separator, MIT)
-  and the BS-RoFormer-SW guitar separation model (MIT).
+  and the BS-RoFormer-SW guitar separation model (published by its author for free
+  download; no licence is stated).
 
 - The reverb's four rooms (built into the TubeForge plugin): impulse responses recorded in real spaces, under the
   Creative Commons Attribution 4.0 licence (https://creativecommons.org/licenses/by/4.0/), modified for TubeForge

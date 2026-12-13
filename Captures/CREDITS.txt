@@ -49,4 +49,5 @@ Yerasov Meshuggah Boosted                Roman A      Roman A YERASOV_MESHUGGAH_
 Boss HM-2 Swedish Chainsaw               Peter N      Peter N HM-2_SWEDE_Std_ESR-0.0034.nam
 
 The stock presets in Presets each contain one of these captures (Peavey 6505+ Red MXR Drive V2 by Helga B;
-KSR Ceres Purple by Jason Z; both trained further by the TubeForge engine), so they are under the GPL v3 too.
+KSR Ceres Purple by Jason Z; Driftwood Purple Nightmare TS by Luis R; Mesa Mark IV Lead by Roman A;
+all trained further by the TubeForge engine), so they are under the GPL v3 too.

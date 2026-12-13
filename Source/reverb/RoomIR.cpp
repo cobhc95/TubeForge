@@ -219,7 +219,8 @@ ImpulseResponse makeImpulseResponse(const Settings& s, double fs, const std::fun
     const int srcLen = static_cast<int>(st.ch[0].size());
     const float fsF = static_cast<float>(fs);
 
-    // ---- how long it has to be: until the slowest frequency has fallen by 105 dB
+    // ---- how long it has to be: until the slowest frequency has fallen by 72 dB.  Under a guitar, the reverb more
+    // than about 70 dB down is not heard; 105 dB (1.75 RT60) made the convolution 45 % longer for nothing
     float tMax = 0.0f;
     std::array<float, kBands> target {};
     for (int b = 0; b < kBands; ++b)
@@ -227,7 +228,7 @@ ImpulseResponse makeImpulseResponse(const Settings& s, double fs, const std::fun
         target[static_cast<size_t>(b)] = decayAt(s, st.rt, kBandHz[b]);
         tMax = std::max(tMax, target[static_cast<size_t>(b)]);
     }
-    const int len = std::min(srcLen, static_cast<int>(tMax * 1.75f * fsF) + 1);
+    const int len = std::min(srcLen, static_cast<int>(tMax * 1.2f * fsF) + 1);
 
     // ---- the decay, per frequency: short-time spectrum (sqrt-Hann in and out, 75 % overlap).  Each bin's level is
     // moved along the room's own decay curve: at a point where the recording has fallen by D dB, it is set to have
