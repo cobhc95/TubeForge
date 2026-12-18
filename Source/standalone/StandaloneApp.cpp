@@ -9,12 +9,13 @@
 //   - on the first start an installed ASIO driver is chosen over Windows Audio and the audio settings open
 //   - the output follows the Windows volume and mute (ASIO plays past the Windows mixer, so without this the volume
 //     keys would do nothing)
-// The settings and the last rig are kept in %APPDATA%\TubeForge\TubeForge.settings.
+// The settings and the last rig are kept in Documents/TubeForge/Settings/TubeForge.settings.
 #include <juce_audio_plugin_client/detail/juce_CheckSettingMacros.h>
 #include <juce_audio_plugin_client/juce_audio_plugin_client.h>
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
 #include "../PluginProcessor.h"
+#include "../PresetRow.h"
 #include "../TubeLook.h"
 #if JUCE_WINDOWS
  #include <mmdeviceapi.h>
@@ -611,7 +612,7 @@ public:
         options.filenameSuffix = ".settings";
         options.osxLibrarySubFolder = "Application Support";
         options.folderName = "";
-        appProperties_.setStorageParameters(options);
+        settings_=std::make_unique<juce::PropertiesFile>(tubforge::presetstore::folder("Settings").getChildFile("TubeForge.settings"),options);
     }
 
     const juce::String getApplicationName() override    { return "TubeForge"; }
@@ -624,7 +625,7 @@ public:
 
     void initialise(const juce::String&) override
     {
-        auto* settings = appProperties_.getUserSettings();
+        auto* settings = settings_.get();
         const bool firstStart = !settings->containsKey("audioSetup");
         settings->setValue("shouldMuteInput", true);                       // disarmed at every start
 
@@ -675,7 +676,7 @@ public:
     void shutdown() override
     {
         window_ = nullptr;
-        appProperties_.saveIfNeeded();
+        settings_->saveIfNeeded();
     }
 
     void systemRequestedQuit() override
@@ -697,7 +698,7 @@ public:
     }
 
 private:
-    juce::ApplicationProperties appProperties_;
+    std::unique_ptr<juce::PropertiesFile> settings_;
     std::unique_ptr<MainWindow> window_;
 };
 } // namespace

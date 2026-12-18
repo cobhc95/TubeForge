@@ -3,207 +3,368 @@
     {
       "name": "Fender TwinVerb Norm Bright",
       "path": "Models/NAM_models/Tim R Fender TwinVerb Norm Bright.nam",
-      "category": "clean"
+      "category": "clean",
+      "frontEnd": "amp"
     },
     {
       "name": "Marshall JCM2000 Clean",
       "path": "Models/NAM_models/Tim R JCM2000 Clean.nam",
-      "category": "clean"
+      "category": "clean",
+      "frontEnd": "amp"
     },
     {
       "name": "Bugera 333 Clean",
       "path": "Models/NAM_models/Phillipe P Bug333-Clean-ESR0,002.nam",
-      "category": "clean"
+      "category": "clean",
+      "frontEnd": "amp"
     },
     {
       "name": "Friedman Dirty Shirley Clean",
       "path": "Models/NAM_models/Sascha S DirtyShirleyMini_Clean_B1_M6_T7_MV10_G4.nam",
-      "category": "clean"
+      "category": "clean",
+      "frontEnd": "amp"
     },
     {
       "name": "Vox AC15 Top Boost",
       "path": "Models/NAM_models/Phillipe P VOXAC15-TopBoost.nam",
-      "category": "blues"
+      "category": "blues",
+      "frontEnd": "amp"
     },
     {
       "name": "Friedman Dirty Shirley Klon",
       "path": "Models/NAM_models/Sascha S DirtyShirleyMini_lowGain_MV10_G3.5_klonboost.nam",
-      "category": "blues"
+      "category": "blues",
+      "frontEnd": "combined",
+      "embeddedDrive": "Klon"
     },
     {
       "name": "Magnatone Super 59 Pushed",
       "path": "Models/NAM_models/Tim R Magnatone Super 59 Mkii Pushed.nam",
-      "category": "blues"
+      "category": "blues",
+      "frontEnd": "amp"
     },
     {
       "name": "Sovtek MIG50",
       "path": "Models/NAM_models/Mikhail K Sovtek MIG50.nam",
-      "category": "blues"
+      "category": "blues",
+      "frontEnd": "amp"
     },
     {
       "name": "Laney GH100S Breakup",
       "path": "Models/NAM_models/Phillipe P LaneyGH100S-Lo-AfterBreakUp-ESR0,001.nam",
-      "category": "blues"
+      "category": "blues",
+      "frontEnd": "amp"
     },
     {
       "name": "Marshall JCM900 ChA G8",
       "path": "Models/NAM_models/Tim R JCM90050WDualVerbChAG8.nam",
-      "category": "rock"
+      "category": "rock",
+      "frontEnd": "amp"
     },
     {
       "name": "Marshall JCM900 ChB G16",
       "path": "Models/NAM_models/Tim R JCM90050WDualVerbChBG16.nam",
-      "category": "rock"
+      "category": "rock",
+      "frontEnd": "amp"
     },
     {
       "name": "Marshall JCM2000 Crunch",
       "path": "Models/NAM_models/Tim R JCM2000 Crunch.nam",
-      "category": "rock"
+      "category": "rock",
+      "frontEnd": "amp"
     },
     {
       "name": "Marshall JCM2000 Crunch 805",
       "path": "Models/NAM_models/Tim R JCM2000 Crunch 805'd.nam",
-      "category": "rock"
+      "category": "rock",
+      "frontEnd": "combined",
+      "embeddedDrive": "805"
     },
     {
       "name": "Marshall JVM Crunch SD1",
       "path": "Models/NAM_models/Phillipe P JVM-CR-OR-SD1-ESR0,018.nam",
-      "category": "rock"
+      "category": "rock",
+      "frontEnd": "combined",
+      "embeddedDrive": "SD1"
     },
     {
       "name": "Friedman Dirty Shirley Crunch G8",
       "path": "Models/NAM_models/Sascha S DirtyShirleyMini_crunch_G8.nam",
-      "category": "rock"
+      "category": "rock",
+      "frontEnd": "amp"
     },
     {
       "name": "Splawn Pro Mod Gear 2",
       "path": "Models/NAM_models/Tim R Splawn Pro Mod 2nd Gear - G12.nam",
-      "category": "rock"
+      "category": "rock",
+      "frontEnd": "amp"
     },
     {
       "name": "Jet City SLO G6",
       "path": "Models/NAM_models/Tim R Jet City G6.nam",
-      "category": "rock"
+      "category": "rock",
+      "frontEnd": "amp"
     },
     {
       "name": "Ceriatone King Kong 80s",
       "path": "Models/NAM_models/George B Ceriatone King Kong Channel 2 80s mode both br sw R.nam",
-      "category": "rock"
+      "category": "rock",
+      "frontEnd": "amp"
     },
     {
       "name": "Peavey 5150 BlockLetter Boosted",
       "path": "Models/NAM_models/Helga B 5150 BlockLetter - Boosted.nam",
-      "category": "metal"
+      "category": "metal",
+      "frontEnd": "combined",
+      "embeddedDrive": "Boosted"
     },
     {
       "name": "Peavey 5150 BlockLetter Raw",
       "path": "Models/NAM_models/Helga B 5150 BlockLetter - NoBoost.nam",
-      "category": "metal"
+      "category": "metal",
+      "frontEnd": "amp"
     },
     {
       "name": "Peavey 5150 II Lead TS9",
       "path": "Models/NAM_models/Tim R 5152 Lead + TS9.nam",
-      "category": "metal"
+      "category": "metal",
+      "frontEnd": "combined",
+      "embeddedDrive": "TS9"
     },
     {
       "name": "Peavey 6505+ Red MXR Drive V2",
       "path": "Models/NAM_models/Helga B 6505+ Red ch - MXR Drive V2.nam",
-      "category": "metal"
+      "category": "metal",
+      "frontEnd": "combined",
+      "embeddedDrive": "MXR Drive V2"
     },
     {
       "name": "Peavey 6505+ Red Raw",
       "path": "Models/NAM_models/Helga B 6505+ Red ch - NoBoost.nam",
-      "category": "metal"
+      "category": "metal",
+      "frontEnd": "amp"
     },
     {
       "name": "Peavey 6534+ OD808",
       "path": "Models/NAM_models/Helga B 6534+ OD808.nam",
-      "category": "metal"
+      "category": "metal",
+      "frontEnd": "combined",
+      "embeddedDrive": "OD808"
     },
     {
       "name": "Peavey JSX Ultra OD808",
       "path": "Models/NAM_models/Helga B JSX Ultra - OD808.nam",
-      "category": "metal"
+      "category": "metal",
+      "frontEnd": "combined",
+      "embeddedDrive": "OD808"
     },
     {
       "name": "Peavey XXX KT77 OD808",
       "path": "Models/NAM_models/Helga B XXX-KT77-OD808.nam",
-      "category": "metal"
+      "category": "metal",
+      "frontEnd": "combined",
+      "embeddedDrive": "OD808"
     },
     {
       "name": "EVH 5150 III Blue M77 Boost",
       "path": "Models/NAM_models/Helga B III Blue - M77 Boost.nam",
-      "category": "metal"
+      "category": "metal",
+      "frontEnd": "combined",
+      "embeddedDrive": "M77"
     },
     {
       "name": "EVH 5150 III Red 805 Boost",
       "path": "Models/NAM_models/Helga B III Red - 805 Boost.nam",
-      "category": "metal"
+      "category": "metal",
+      "frontEnd": "combined",
+      "embeddedDrive": "805"
     },
     {
       "name": "Mesa Mark IV Lead",
       "path": "Models/NAM_models/Roman A LT_MESA_MARKIV_1.nam",
-      "category": "metal"
+      "category": "metal",
+      "frontEnd": "amp"
     },
     {
       "name": "Mesa 2x12 High Gain",
       "path": "Models/NAM_models/Tudor N [Mesa 2x12] Input@HI_Dep@6_Gir@6.5_Pres@8.5_Bas@6.5_Mid@5_Tre@10_Mas@5_Gain@10_CHAR@mid_ERA@lft_EDG@mid_FEL@up ESR_0.0146_normalized-6dB.nam",
-      "category": "metal"
+      "category": "metal",
+      "frontEnd": "unknown"
     },
     {
       "name": "ENGL Savage",
       "path": "Models/NAM_models/Tom C Axe FX 2 Engl Savage.nam",
-      "category": "metal"
+      "category": "metal",
+      "frontEnd": "amp"
     },
     {
       "name": "ENGL E530 + DS1",
       "path": "Models/NAM_models/Tom C Engl e530 preamp & 840 power amp with Boss DS1 Overdrive.nam",
-      "category": "metal"
+      "category": "metal",
+      "frontEnd": "combined",
+      "embeddedDrive": "DS1"
     },
     {
       "name": "Orange Rockerverb",
       "path": "Models/NAM_models/Tom C Axe FX 2 Orange Rockerverb.nam",
-      "category": "metal"
+      "category": "metal",
+      "frontEnd": "amp"
     },
     {
       "name": "Marshall JVM OD2 Red",
       "path": "Models/NAM_models/Phillipe P JVM-OD2-RD-NoDrive-ESR0,003.nam",
-      "category": "metal"
+      "category": "metal",
+      "frontEnd": "amp"
     },
     {
       "name": "Jet City SLO G9 Boosted",
       "path": "Models/NAM_models/Tim R Jet City G9 Boosted.nam",
-      "category": "metal"
+      "category": "metal",
+      "frontEnd": "combined",
+      "embeddedDrive": "Boosted"
     },
     {
       "name": "Splawn Pro Mod Gear 3 TS9",
       "path": "Models/NAM_models/Tim R Splawn Pro Mod G12 Gear 3 OD2 TS9.nam",
-      "category": "metal"
+      "category": "metal",
+      "frontEnd": "combined",
+      "embeddedDrive": "TS9"
     },
     {
       "name": "Driftwood Purple Nightmare TS",
       "path": "Models/NAM_models/Luis R driftwood purple nightmare TS engaged.nam",
-      "category": "metal"
+      "category": "metal",
+      "frontEnd": "combined",
+      "embeddedDrive": "TS"
     },
     {
       "name": "KSR Ceres Purple",
       "path": "Models/NAM_models/Jason Z KSR CERES - purple channel - all noon EQ.nam",
-      "category": "metal"
+      "category": "metal",
+      "frontEnd": "amp"
     },
     {
       "name": "Bugera 6262 Lead M77",
       "path": "Models/NAM_models/Phillipe P Bugera6262-Lead-M77-ESR0,020.nam",
-      "category": "metal"
+      "category": "metal",
+      "frontEnd": "combined",
+      "embeddedDrive": "M77"
     },
     {
       "name": "Yerasov Meshuggah Boosted",
       "path": "Models/NAM_models/Roman A YERASOV_MESHUGGAH_BOOSTED.nam",
-      "category": "metal"
+      "category": "metal",
+      "frontEnd": "combined",
+      "embeddedDrive": "Boosted"
     },
     {
       "name": "Boss HM-2 Swedish Chainsaw",
       "path": "Models/NAM_models/Peter N HM-2_SWEDE_Std_ESR-0.0034.nam",
-      "category": "metal"
+      "category": "metal",
+      "frontEnd": "pedal",
+      "embeddedDrive": "HM-2"
+    },
+    {
+      "name": "Bugera 333 Lead",
+      "path": "Models/NAM_models/Roman A BUGERA_333.nam",
+      "category": "metal",
+      "frontEnd": "amp"
+    },
+    {
+      "name": "Yerasov Meshuggah",
+      "path": "Models/NAM_models/Roman A YERASOV_MESHUGGAH.nam",
+      "category": "metal",
+      "frontEnd": "amp"
+    },
+    {
+      "name": "EVH 5150 III Blue",
+      "path": "Models/NAM_models/Helga B III Blue - NoBoost.nam",
+      "category": "metal",
+      "frontEnd": "amp"
+    },
+    {
+      "name": "EVH 5150 III Red",
+      "path": "Models/NAM_models/Helga B III Red - NoBoostBALLS.nam",
+      "category": "metal",
+      "frontEnd": "amp"
+    },
+    {
+      "name": "Peavey XXX KT77",
+      "path": "Models/NAM_models/Helga B XXX-KT77-NoBoost.nam",
+      "category": "metal",
+      "frontEnd": "amp"
+    },
+    {
+      "name": "Peavey JSX Ultra",
+      "path": "Models/NAM_models/Helga B JSX Ultra - No Boost.nam",
+      "category": "metal",
+      "frontEnd": "amp"
+    },
+    {
+      "name": "Peavey 5150 II Lead",
+      "path": "Models/NAM_models/Tim R 5152 Lead No Boost.nam",
+      "category": "metal",
+      "frontEnd": "amp"
+    },
+    {
+      "name": "Splawn Pro Mod Gear 1",
+      "path": "Models/NAM_models/Tim R Splawn Pro Mod 1st Gear - G12.nam",
+      "category": "crunch",
+      "frontEnd": "amp"
+    },
+    {
+      "name": "Peavey 5150 II Clean",
+      "path": "Models/NAM_models/Tim R 5152 Clean ish.nam",
+      "category": "clean",
+      "frontEnd": "amp"
+    },
+    {
+      "name": "Magnatone Super 59 Bright",
+      "path": "Models/NAM_models/Tim R Magnatone Super 59 Mkii Ch2 Br.nam",
+      "category": "clean",
+      "frontEnd": "amp"
+    },
+    {
+      "name": "Ceriatone King Kong 60s",
+      "path": "Models/NAM_models/George B Ceriatone King Kong Channel 1 60s mode.nam",
+      "category": "clean",
+      "frontEnd": "amp"
+    },
+    {
+      "name": "Marshall JVM Clean",
+      "path": "Models/NAM_models/Phillipe P JVM-CL-GR-NoDrive-ESR0,005.nam",
+      "category": "clean",
+      "frontEnd": "amp"
+    },
+    {
+      "name": "Vox AC15 JonAr3",
+      "path": "Models/NAM_models/Phillipe P VOXAC15-JonAr3.nam",
+      "category": "clean",
+      "frontEnd": "amp"
+    },
+    {
+      "name": "Driftwood Nightmare Low Gain",
+      "path": "Models/NAM_models/Tudor N Driftwood Nightmare Low Gain.nam",
+      "category": "rock",
+      "frontEnd": "amp"
+    },
+    {
+      "name": "Marshall JVM Crunch",
+      "path": "Models/NAM_models/Phillipe P JVM-CR-OR-NoDrive-ESR0,017.nam",
+      "category": "rock",
+      "frontEnd": "amp"
+    },
+    {
+      "name": "Peavey 6534+",
+      "path": "Models/NAM_models/Helga B 6534+ No Boost.nam",
+      "category": "metal",
+      "frontEnd": "amp"
+    },
+    {
+      "name": "Bugera 6262 Lead",
+      "path": "Models/NAM_models/Phillipe P Bugera6262-Lead-NoDrive-ESR0,009.nam",
+      "category": "metal",
+      "frontEnd": "amp"
     }
   ],
   "cabs": [

@@ -1,5 +1,15 @@
 #include "PluginEditor.h"
 #include <BinaryData.h>
+#include <algorithm>
+#if JUCE_WINDOWS
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #include <windows.h>
+ #include <shellapi.h>
+ #undef Rectangle
+ #undef DrawText
+#endif
 #include "TubeLook.h"
 
 namespace
@@ -18,8 +28,7 @@ const juce::Colour kZoneBorder  { 0xff2c3342 };
 const juce::Colour kZoneMuted   { 0xff94a3b8 };
 const juce::Colour kZoneWell    { 0xff0d1015 };
 const juce::Colour kDim         { 0xff3a4252 };   // song outside the selected part
-constexpr int kHeaderH = 90;     // the header: title, tuner and meters; then the program and the tabs
-constexpr int kBodyY = kHeaderH - 54;   // the Rig page sits this far lower than in the one-row header
+constexpr int kHeaderH = 54;
 
 juce::String minSec(double sec)
 {
@@ -139,11 +148,11 @@ void SpectrumDisplayComponent::paint(juce::Graphics& g)
         g.drawText(m.second, static_cast<int>(x - 16), static_cast<int>(plot.getBottom() + 1), 32, 14, juce::Justification::centred);
     }
 
-    if (!profile_.valid)
+    if (!profile_.valid || profile_.matchScorePercent<=0)
     {
         g.setColour(kTextMuted);
         g.setFont(juce::FontOptions(13.0f));
-        g.drawText("After a capture, the song (orange) and your capture (blue) are compared here.",
+        g.drawText("Match a song to compare it with your rig.",
                    plot, juce::Justification::centred);
         return;
     }
@@ -176,7 +185,7 @@ void SpectrumDisplayComponent::paint(juce::Graphics& g)
     g.setColour(kAccentOrange);
     g.drawText("Song", static_cast<int>(plot.getX() + 4), static_cast<int>(r.getY() + 5), 40, 14, juce::Justification::left);
     g.setColour(kAccentCyan);
-    g.drawText("Your capture", static_cast<int>(plot.getX() + 46), static_cast<int>(r.getY() + 5), 120, 14, juce::Justification::left);
+    g.drawText("Saved capture", static_cast<int>(plot.getX() + 46), static_cast<int>(r.getY() + 5), 120, 14, juce::Justification::left);
     g.setColour(kTextPrimary);
     g.setFont(juce::FontOptions(20.0f, juce::Font::bold));
     g.drawText(juce::String(profile_.matchScorePercent, 1) + "%", static_cast<int>(r.getRight() - 112), static_cast<int>(r.getY() + 6), 100, 22,
@@ -403,6 +412,29 @@ TubForgeMainView::TubForgeMainView(TubForgeAudioProcessor& p)
     diDropZone_.onFileDropped = loadDi;
     targetDropZone_.onFileDropped = loadSong;
     songStrip_.onFileDropped = loadSong;
+    setWantsKeyboardFocus(true);
+    addChildComponent(pasteSong_);
+    pasteSong_.setTooltip("Paste a copied audio file or its full path (Ctrl+V)");
+    pasteSong_.onClick=[this,loadSong] {
+        juce::String path;
+       #if JUCE_WINDOWS
+        if (IsClipboardFormatAvailable(CF_HDROP) && OpenClipboard(nullptr))
+        {
+            if (auto files=static_cast<HDROP>(GetClipboardData(CF_HDROP)))
+            {
+                wchar_t file[32768]{};
+                if (DragQueryFileW(files,0,file,32768)) path=juce::String(file);
+            }
+            CloseClipboard();
+        }
+       #endif
+        if(path.isEmpty()) path=juce::SystemClipboard::getTextFromClipboard().trim().unquoted();
+        if (juce::File::isAbsolutePath(path) && isAudioFile(path) && juce::File(path).existsAsFile())
+            loadSong(juce::File(path));
+        else
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,"Paste song",
+                "Copy an audio file or its full local path, then press Paste.");
+    };
 
     diPlayBtn_.setTooltip("Play your DI through the rig");
     songPlayBtn_.setTooltip("Play the selected part of the song");
@@ -438,7 +470,7 @@ TubForgeMainView::TubForgeMainView(TubForgeAudioProcessor& p)
     styleBtn(captureBtn_, kAccentOrange);
     styleBtn(savePresetBtn_, juce::Colour(0xff242b38));
     styleBtn(loadPresetBtn_, juce::Colour(0xff242b38));
-    styleBtn(loadCabBtn_, juce::Colour(0xff242b38));
+    styleBtn(importGear_, juce::Colour(0xff242b38));
 
     addAndMakeVisible(browseDiBtn_);
     addAndMakeVisible(recordDiBtn_);
@@ -447,8 +479,9 @@ TubForgeMainView::TubForgeMainView(TubForgeAudioProcessor& p)
     addAndMakeVisible(captureBtn_);
     addAndMakeVisible(savePresetBtn_);
     addAndMakeVisible(loadPresetBtn_);
-    addAndMakeVisible(loadCabBtn_);
+    addAndMakeVisible(importGear_);
     addAndMakeVisible(cabToggle_);
+    addAndMakeVisible(limiterToggle_);
     addAndMakeVisible(settingsRow_);
 
     presetBox_.setColour(juce::ComboBox::backgroundColourId, juce::Colour(0xff242b38));
@@ -456,7 +489,7 @@ TubForgeMainView::TubForgeMainView(TubForgeAudioProcessor& p)
     presetBox_.setTextWhenNothingSelected("Load a preset");
     presetBox_.setTextWhenNoChoicesAvailable("No presets yet - capture a song");
     presetBox_.onChange = [this]() {
-        const int idx = presetBox_.getSelectedItemIndex();
+        const int idx = presetBox_.getSelectedId()-1;
         if (idx >= 0 && idx < presetNames_.size() && presetNames_[idx] != processor_.getCurrentPresetName())
             processor_.loadPresetByName(presetNames_[idx]);
     };
@@ -481,7 +514,7 @@ TubForgeMainView::TubForgeMainView(TubForgeAudioProcessor& p)
     targetModeBox_.setColour(juce::ComboBox::backgroundColourId, juce::Colour(0xff242b38));
     targetModeBox_.setColour(juce::ComboBox::textColourId, kTextPrimary);
 
-    engineModeBox_.addItem("Capture with Pro NAM + RoFormer", 1);
+    engineModeBox_.addItem("Pro NAM + guitar isolation", 1);
     engineModeBox_.addItem("Capture with the fast matcher (3 s)", 2);
     engineModeBox_.setSelectedId(1, juce::dontSendNotification);
     engineModeBox_.setColour(juce::ComboBox::backgroundColourId, juce::Colour(0xff242b38));
@@ -495,16 +528,61 @@ TubForgeMainView::TubForgeMainView(TubForgeAudioProcessor& p)
         processor_.startCapture(mode, engineModeBox_.getSelectedId() == 2);
     };
 
-    loadCabBtn_.onClick = [this]() {
-        fileChooser_ = std::make_unique<juce::FileChooser>(
-            "Load Studio Cabinet IR (.wav)", juce::File::getSpecialLocation(juce::File::userDocumentsDirectory), "*.wav");
-        fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-            [this](const juce::FileChooser& fc) {
-                auto f = fc.getResult();
-                if (f.existsAsFile())
-                    processor_.loadCustomCabIrFile(f);
-            });
+    addChildComponent(origin_);
+    addChildComponent(folder_);
+    addChildComponent(gearSearch_);
+    addChildComponent(openGear_);
+    addChildComponent(syncGear_);
+    addChildComponent(emptyGear_);
+    emptyGear_.setJustificationType(juce::Justification::centred);
+    emptyGear_.setText("No results. Change the filters or import files.",juce::dontSendNotification);
+    origin_.addItemList({"All","Stock","Yours"},1);
+    origin_.setSelectedId(1,juce::dontSendNotification);
+    gearSearch_.setTextToShowWhenEmpty("Search",kTextMuted);
+    gearSearch_.setColour(juce::TextEditor::backgroundColourId,juce::Colour(0xff101014));
+    gearSearch_.setColour(juce::TextEditor::textColourId,kTextPrimary);
+    gearSearch_.setColour(juce::TextEditor::focusedOutlineColourId,kAccentOrange);
+    gearSearch_.onTextChange=[this]{ filterGear(); };
+    folder_.onChange=[this]{
+        if(folder_.getSelectedId()>1) origin_.setSelectedId(3,juce::dontSendNotification);
+        filterGear();
     };
+    origin_.onChange=[this]{
+        folder_.setSelectedId(1,juce::dontSendNotification);
+        filterGear();
+    };
+    openGear_.onClick=[this]{
+        (block_==RigCard::Cabinet?processor_.getUserCabinetsDirectory():processor_.getUserAmpsDirectory()).getParentDirectory().startAsProcess();
+    };
+    syncGear_.onClick=[this]{ updateGear(false); };
+    importGear_.setTooltip("Copy one or more files to your library. You can also drop files on the pedal or its browser.");
+    importGear_.onClick=[this]{
+        const bool cab=block_==RigCard::Cabinet;
+        fileChooser_=std::make_unique<juce::FileChooser>(cab?"Import cabinet IRs":"Import amp captures",
+            juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),cab?"*.wav":"*.nam");
+        using F=juce::FileBrowserComponent;
+        fileChooser_->launchAsync(F::openMode|F::canSelectFiles|F::canSelectMultipleItems,
+            [this,cab](const juce::FileChooser& fc){addGear(fc.getResults(),cab);});
+    };
+    for(int i=0;i<4;++i)
+    {
+        auto& button=matchGear_[i];
+        addChildComponent(button);
+        button.setButtonText("Include in matching");
+        button.setTooltip("Use this file in future song matches if compatible. You can still play it manually when unchecked.");
+        button.onClick=[this,i]{
+            const auto index=size_t(page_*4+i);
+            if(index>=visibleGear_.size()) return;
+            auto& e=visibleGear_[index];
+            if(e.from!="Yours") return;
+            const auto enabled=matchGear_[i].getToggleState();
+            if(!processor_.includeInMatching(e.file,enabled)){
+                gearNotice_="Could not save matching preference. Check folder access.";
+                noticeTicks_=90;
+                matchGear_[i].setToggleState(!enabled,juce::dontSendNotification);
+            }
+        };
+    }
 
     savePresetBtn_.onClick = [this]() {
         fileChooser_ = std::make_unique<juce::FileChooser>(
@@ -527,7 +605,12 @@ TubForgeMainView::TubForgeMainView(TubForgeAudioProcessor& p)
             [this](const juce::FileChooser& fc) {
                 auto f = fc.getResult();
                 if (f.existsAsFile())
-                    processor_.loadProfileFromFile(f);
+                {
+                    for (const auto& e : processor_.listPresets(false))
+                        if (e.file==f) { processor_.loadPresetByName(e.presetKey); return; }
+                    if(f.hasFileExtension("nam")) addGear({f},false);
+                    else processor_.loadProfileFromFile(f);
+                }
             });
     };
 
@@ -535,6 +618,12 @@ TubForgeMainView::TubForgeMainView(TubForgeAudioProcessor& p)
     cabToggle_.setColour(juce::ToggleButton::tickColourId, kAccentOrange);
     cabAtt_ = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
         processor_.apvts, "cabEnabled", cabToggle_);
+    limiterToggle_.setColour(juce::ToggleButton::textColourId, kTextPrimary);
+    limiterToggle_.setColour(juce::ToggleButton::tickColourId, kAccentOrange);
+    limiterToggle_.setTooltip("A transparent limiter on the output with no delay: nothing leaves the rig above -0.3 dBFS, so a hot amp "
+                              "cannot clip. Notes under that are not touched.");
+    limiterAtt_ = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
+        processor_.apvts, "limiter", limiterToggle_);
 
     setupKnob(inputKnob_, inputLbl_, "INPUT", "inputDb", inputAtt_);
     setupKnob(gateKnob_, gateLbl_, "AMP GATE", "gateDb", gateAtt_);
@@ -550,14 +639,15 @@ TubForgeMainView::TubForgeMainView(TubForgeAudioProcessor& p)
     setupKnob(presenceKnob_, presenceLbl_, "PRES", "presenceDb", presenceAtt_);
     setupKnob(outputKnob_, outputLbl_, "OUTPUT", "outputDb", outputAtt_);
 
-    addAndMakeVisible(gateTab_);
-    addAndMakeVisible(rigTab_);
-    addAndMakeVisible(reverbTab_);
-    addAndMakeVisible(capturesTab_);
     addAndMakeVisible(programBar_);
     addChildComponent(reverbPanel_);
     addChildComponent(capturesPanel_);
     capturesPanel_.onRetrain = [this](const juce::String& name) { processor_.startRetrain(name); };
+    capturesPanel_.onLoad = [this](const juce::String& key) {
+        if(processor_.loadPresetByName(key)) showTab(kRigTab);
+    };
+    capturesPanel_.onPlayAmp = [this](const juce::File& f, const juce::String& name) { processor_.playAmpUnmatched(f, name); };
+    capturesPanel_.onTrainAmp = [this](const juce::File& f, const juce::String& name) { processor_.startTrainAmp(f, name); };
     capturesPanel_.busyText = [this] {
         return processor_.isCapturing() ? juce::String(juce::roundToInt(processor_.getCaptureProgress() * 100.0f)) + " %  " + processor_.getCaptureStatus()
                                         : juce::String();
@@ -568,23 +658,67 @@ TubForgeMainView::TubForgeMainView(TubForgeAudioProcessor& p)
     rigLabel_.setJustificationType(juce::Justification::centredRight);
     rigLabel_.setInterceptsMouseClicks(true, false);
     addAndMakeVisible(rigLabel_);
-    engineModeBox_.setTooltip("For the NEXT capture only (the loaded sound does not change). Pro NAM + RoFormer: separates the guitar, picks the closest of 41 real amps and matches the cabinet to the record (minutes). Fast: a built-in matcher, tone only (seconds).");
+    engineModeBox_.setTooltip("Pro searches the amp and cabinet library. Fast uses the legacy local matcher.");
     targetModeBox_.setTooltip("For the NEXT capture only: what the song is. Auto detect, a full mix (the guitar is separated first) or an isolated amp track.");
     presetBox_.setTooltip("Play a saved capture: your own and the stock presets");
     loadPresetBtn_.setTooltip("Load a capture (.tubforge) or a .nam model");
     savePresetBtn_.setTooltip("Save this capture");
     addChildComponent(gatePanel_);
+    gatePanel_.useBoardBypass();
     gatePanel_.setOutName("AMP");
-    rigTab_.setTooltip("The amp: capture, presets and knobs");
-    gateTab_.setTooltip("Smart Gate: a 4-band noise gate on your DI, before the amp");
-    capturesTab_.setTooltip("The amps the engine can pick from, your presets, and how to add your own captures");
-    rigTab_.onClick = [this] { showTab(kRigTab); };
-    gateTab_.onClick = [this] { showTab(kGateTab); };
-    capturesTab_.onClick = [this] { showTab(kCapturesTab); };
-    reverbTab_.setTooltip("Reverb: a room after the amp (off until you turn it on)");
-    reverbTab_.onClick = [this] { showTab(kReverbTab); };
-    showTab(static_cast<int>(processor_.apvts.state.getProperty("uiTab", static_cast<bool>(processor_.apvts.state.getProperty("uiGateTab", false)) ? 1 : 0)));
 
+    for (size_t i=0;i<blocks_.size();++i)
+    {
+        addAndMakeVisible(blocks_[i]);
+        auto& light=blocks_[i].power;
+        blocks_[i].addAndMakeVisible(light);
+        light.onClick=[this,i]{
+            constexpr const char* ids[]{"sgOn","driveOn","ampOn","cabEnabled","eqOn","rvOn","limOn"};
+            const auto id=ids[i];
+            if(i==RigCard::Drive && value("rigDrive")==0)
+            {
+                setParam("rigDrive",float(lastDrive_));
+                setParam(id,1);
+            }
+            else setParam(id,value(id)>.5f?0.f:1.f);
+            refreshRig();
+        };
+        blocks_[i].onClick=[this,i]{ selectBlock(int(i)); };
+    }
+    for (size_t i=0;i<models_.size();++i)
+    {
+        addAndMakeVisible(models_[i]);
+        models_[i].onClick=[this,i]{ chooseModel(int(i)); };
+    }
+    const char* names[]{"Drive","Tone","Level","Low cut Hz","High cut Hz","Level dB",
+                        "100 Hz","250 Hz","800 Hz","2 kHz","5 kHz","8 kHz","Input dB","Ceiling dB","Release ms"};
+    for(int i=0;i<15;++i)
+        setupKnob(fxKnobs_[i],fxLabels_[i],names[i],tubforge::RigEffects::ids[i<6?i+1:i+2],fxAtt_[i]);
+    for (auto* b:{&match_,&prev_,&next_,&add_,&remove_,&swap_,&train_,&library_}) addAndMakeVisible(b);
+    for (auto* l:{&section_,&pageLabel_}) { addAndMakeVisible(l); l->setColour(juce::Label::textColourId,kAccentOrange); }
+    match_.setColour(juce::TextButton::buttonColourId,kAccentOrange);
+    match_.setColour(juce::TextButton::textColourOffId,juce::Colours::black);
+    match_.onClick=[this]{ matching_=!matching_; resized(); };
+    addChildComponent(rematch_);
+    addChildComponent(driveNote_);
+    driveNote_.setColour(juce::Label::textColourId,kTextMuted);
+    rematch_.setTooltip("Use the saved DI and song to find an amp-only capture and an optional editable drive. Saves a new preset and may change the amp and cab.");
+    rematch_.onClick=[this]{
+        auto preset=processor_.getCurrentPresetName();
+        if(preset.isNotEmpty()) processor_.startRetrain(preset);
+    };
+    library_.onClick=[this]{ showTab(libraryOpen_?kRigTab:kCapturesTab); };
+    prev_.onClick=[this]{ --page_; refreshRig(); };
+    next_.onClick=[this]{ ++page_; refreshRig(); };
+    add_.setTooltip("Add a stereo limiter after reverb");
+    add_.onClick=[this]{ setParam("limOn",1); setParam("limBefore",0); setParam("limiter",1); selectBlock(RigCard::Limiter); };
+    remove_.onClick=[this]{ setParam("limiter",0); selectBlock(RigCard::Amp); };
+    swap_.onClick=[this]{ setParam("limBefore",before_?0.f:1.f); refreshRig(); };
+    train_.onClick=[this]{
+        for (auto& a:amps_) if(a.name==ampName_ && a.usable){ processor_.startTrainAmp(a.file,a.name); break; }
+    };
+    train_.setTooltip("Record or browse a dry guitar take. Train the selected amp through this cabinet without loading a song.");
+    showTab(int(processor_.apvts.state.getProperty("uiTab",0)));
     // update check: once a day at most, while this window is open, and only when the player has not turned it off
     updatesBtn_.onClick = [this] {
         auto panel = std::make_unique<tubforge::updates::UpdatesPanel>(JucePlugin_VersionString, [this] { refreshUpdatesButton(); });
@@ -610,31 +744,271 @@ void TubForgeMainView::refreshUpdatesButton()
                                 : "Update check: once a day, can be turned off");
 }
 
+bool TubForgeMainView::keyPressed(const juce::KeyPress& key)
+{
+    if(matching_ && key==juce::KeyPress('v',juce::ModifierKeys::commandModifier,0))
+    {
+        pasteSong_.triggerClick();
+        return true;
+    }
+    return false;
+}
+
+void TubForgeMainView::setParam(const juce::String& id,float v)
+{
+    if (auto* p=processor_.apvts.getParameter(id))
+    {
+        p->beginChangeGesture(); p->setValueNotifyingHost(p->convertTo0to1(v)); p->endChangeGesture();
+    }
+}
+
+bool TubForgeMainView::isInterestedInFileDrag(const juce::StringArray& files)
+{
+    if(libraryOpen_ || matching_) return false;
+    for(auto& name:files) if(juce::File(name).hasFileExtension("nam;wav")) return true;
+    return false;
+}
+
+void TubForgeMainView::filesDropped(const juce::StringArray& paths,int x,int y)
+{
+    if(libraryOpen_ || matching_) return;
+    int target=y>=326?block_:-1;
+    for(int i:{RigCard::Amp,RigCard::Cabinet})
+        if(blocks_[i].getBounds().contains(x,y)) target=i;
+    if(target!=RigCard::Amp && target!=RigCard::Cabinet) return;
+    juce::Array<juce::File> files;
+    for(auto& path:paths) files.add(juce::File(path));
+    addGear(files,target==RigCard::Cabinet);
+}
+
+void TubForgeMainView::addGear(const juce::Array<juce::File>& files,bool cab)
+{
+    if(files.isEmpty()) return;
+    const auto result=processor_.importGear(files,cab);
+    gearNotice_=result.message;
+    noticeTicks_=100;
+    if(!result.first.existsAsFile()) return;
+    selectBlock(cab?RigCard::Cabinet:RigCard::Amp);
+    origin_.setSelectedId(3,juce::dontSendNotification);
+    filterGear();
+    for(int i=0;i<int(visibleGear_.size());++i)
+        if(visibleGear_[i].file==result.first){
+            page_=i/4;
+            if(files.size()==1 && !processor_.isCapturing()) chooseModel(i%4);
+            break;
+        }
+    refreshRig();
+}
+
+juce::String TubForgeMainView::gearStamp() const
+{
+    juce::String stamp;
+    for(const auto& f:processor_.userFiles(block_==RigCard::Cabinet))
+        stamp<<f.getFullPathName()<<"|"<<f.getSize()<<"|"<<f.getLastModificationTime().toMilliseconds()
+             <<"|"<<int(processor_.includedInMatching(f))<<"\n";
+    const auto stock=processor_.libraryRoot().getChildFile(block_==RigCard::Cabinet?"Cabinets/Stock":"Amps/Stock");
+    auto files=stock.findChildFiles(juce::File::findFiles,false);
+    files.sort();
+    for(const auto& f:files)
+        stamp<<f.getFileName()<<"|"<<f.getLastModificationTime().toMilliseconds()<<"\n";
+    return stamp;
+}
+
+void TubForgeMainView::updateGear(bool reset)
+{
+    const bool cab=block_==RigCard::Cabinet;
+    if(!cab && block_!=RigCard::Amp) return;
+    auto& bank=cab?cabinets_:amps_;
+    bank=cab?processor_.listCabinets():processor_.listAmpCaptures();
+    gearStamp_=gearStamp();
+    for(auto& b:matchGear_) b.setComponentID({});
+    gearSearch_.setTextToShowWhenEmpty(cab?"Search cabinets":"Name or tone",kTextMuted);
+    gearSearch_.setTooltip(cab?"Search a cabinet, file, folder or author":"Search by name or tone, e.g. clean, blues, crunch, distorted or metal");
+    const auto previous=folder_.getText();
+    folder_.clear(juce::dontSendNotification);
+    juce::StringArray folders{"All folders"};
+    for(const auto& item:bank)
+        if(item.section.isNotEmpty()){
+            auto path=item.section;
+            while(path.isNotEmpty()){
+                folders.addIfNotAlreadyThere(path);
+                if(!path.containsChar(juce::File::getSeparatorChar())) break;
+                path=path.upToLastOccurrenceOf(juce::File::getSeparatorString(),false,false);
+            }
+        }
+    folder_.addItemList(folders,1);
+    folder_.setSelectedId(reset?1:std::max(1,folders.indexOf(previous)+1),juce::dontSendNotification);
+    if(reset) gearSearch_.setText({},false);
+    filterGear();
+}
+
+void TubForgeMainView::filterGear()
+{
+    if(block_!=RigCard::Cabinet && block_!=RigCard::Amp) return;
+    visibleGear_.clear();
+    auto query=gearSearch_.getText().trim().toLowerCase().replaceCharacter('-',' ');
+    if(block_==RigCard::Amp)
+        query=query.replace(" amps","").replace(" amp","").replace("cleans","clean");
+    auto terms=juce::StringArray::fromTokens(query," ",{});
+    terms.removeEmptyStrings();
+    for(const auto& e:(block_==RigCard::Amp?amps_:cabinets_))
+    {
+        if(origin_.getSelectedId()==2 && e.from=="Yours") continue;
+        if(origin_.getSelectedId()==3 && e.from!="Yours") continue;
+        if(folder_.getSelectedId()>1 && e.section!=folder_.getText()
+           && !e.section.startsWith(folder_.getText()+juce::File::getSeparatorString())) continue;
+        auto tags=e.name+" "+e.from+" "+e.kind+" "+e.section+" "+e.file.getFileNameWithoutExtension();
+        if(block_==RigCard::Amp){
+            if(e.kind=="high gain") tags+=" metal distortion distorted heavy";
+            if(e.kind=="rock" || e.kind=="crunch") tags+=" rock crunch overdrive distortion distorted";
+            if(e.kind=="blues") tags+=" breakup low gain";
+        }
+        bool hit=true;
+        for(const auto& term:terms) if(!tags.containsIgnoreCase(term)){hit=false;break;}
+        if(!hit) continue;
+        visibleGear_.push_back(e);
+    }
+    // Only change the browser order. The engine keeps its stock default cabinet.
+    std::stable_partition(visibleGear_.begin(),visibleGear_.end(),
+                          [](const auto& entry){return entry.from=="Yours";});
+    page_=0;
+    refreshRig();
+}
+
 void TubForgeMainView::showTab(int tab)
 {
-    tab = juce::jlimit(0, 3, tab);
-    const bool gate = tab != kRigTab;              // the Rig page is hidden
-    gateShown_ = gate;
-    processor_.apvts.state.setProperty("uiTab", tab, nullptr);          // reopens on the same tab
-    for (auto* c : getChildren())
-        if (c != &rigTab_ && c != &gateTab_ && c != &capturesTab_ && c != &reverbTab_ && c != &gatePanel_
-            && c != &capturesPanel_ && c != &reverbPanel_ && c != &programBar_ && c != &updatesBtn_
-            && c != &tuner_ && c != &tooltipWindow_ && c != &clearDiBtn_)
-            c->setVisible(!gate);
-    clearDiBtn_.setVisible(!gate && lastDiSec_ > 0.0 && !processor_.isRecordingDi());
-    gatePanel_.setVisible(tab == kGateTab);
-    capturesPanel_.setVisible(tab == kCapturesTab);
-    reverbPanel_.setVisible(tab == kReverbTab);
-    auto style = [](juce::TextButton& b, bool on) {                 // tabs light up (TubeLook.h)
-        b.getProperties().set("tab", true);
-        b.getProperties().set("tabOn", on);
-        b.repaint();
+
+    libraryOpen_=tab==kCapturesTab;
+    selectBlock(tab==kGateTab?RigCard::Gate:tab==kReverbTab?RigCard::Reverb:RigCard::Amp);
+}
+
+void TubForgeMainView::selectBlock(int which)
+{
+    block_=which;
+    matching_=false;
+    page_=0;
+    if(which==RigCard::Amp || which==RigCard::Cabinet)
+    {
+        origin_.setSelectedId(1,juce::dontSendNotification);
+        updateGear(true);
+        if(!visibleGear_.empty() && visibleGear_.front().from!="Yours")
+            for (int i=0;i<int(visibleGear_.size());++i)
+                if(visibleGear_[i].name==(which==RigCard::Amp?ampName_:cabName_)) page_=i/4;
+    }
+    processor_.apvts.state.setProperty("uiTab",libraryOpen_?kCapturesTab:which==RigCard::Gate?kGateTab:which==RigCard::Reverb?kReverbTab:kRigTab,nullptr);
+    refreshRig();
+    resized();
+}
+
+namespace {
+const juce::StringArray pedalNames{"Off","Boost","Green OD","Crunch","Preamp"};
+const juce::StringArray eqNames{"Matched","Mid lift","Warm","Bright"};
+const int shapes[4][6]{{0,0,0,0,0,0},{0,-1,3,2,0,0},{3,1,0,0,-2,-3},{-2,-1,0,1,2,3}};
+}
+
+void TubForgeMainView::chooseModel(int slot)
+{
+    int ix=page_*4+slot;
+    if (block_==RigCard::Amp && ix<int(visibleGear_.size()))
+        processor_.playAmpUnmatched(visibleGear_[ix].file,visibleGear_[ix].name);
+    if (block_==RigCard::Cabinet && ix<int(visibleGear_.size()))
+    {
+        if(processor_.loadCustomCabIrFile(visibleGear_[ix].file)) setParam("cabEnabled",1);
+    }
+    if (block_==RigCard::Drive) { setParam("rigDrive",float(slot+1)); setParam("driveOn",1); }
+    if (block_==RigCard::Equalizer)
+    {
+        for(int i=0;i<6;++i) setParam(tubforge::RigEffects::ids[i+8],float(shapes[slot][i]));
+        setParam("eqOn",1);
+    }
+    refreshRig();
+}
+
+void TubForgeMainView::refreshRig()
+{
+    const bool lim=value("limiter")>.5f, before=value("limBefore")>.5f;
+    if (hasLimit_!=lim || before_!=before)
+    {
+        hasLimit_=lim; before_=before;
+        if (!lim && block_==RigCard::Limiter) block_=RigCard::Amp;
+        resized();
+    }
+    int drive=juce::roundToInt(value("rigDrive")),rv=juce::roundToInt(value("rvType"));
+    if(drive>0) lastDrive_=drive;
+    if(block_==RigCard::Drive)
+    {
+        rematch_.setEnabled(!processor_.isCapturing() && !processor_.isRecordingDi() && processor_.getCurrentPresetName().isNotEmpty());
+        auto note=embeddedDrive_.isNotEmpty()
+            ? "Fixed in capture: "+embeddedDrive_+". These controls add a separate pedal."
+            : drive ? juce::String("Editable pedal before the amp. Level sets how hard the pedal pushes the amp.")
+                    : juce::String("Bypassed. Choose a pedal above to add it before the amplifier.");
+        driveNote_.setText(note,juce::dontSendNotification);
+    }
+    bool gate=value("sgOn")>.5f, room=value("rvOn")>.5f, cab=value("cabEnabled")>.5f, eq=value("eqOn")>.5f;
+    int shape=-1;
+    for(int k=0;k<4;++k)
+    {
+        bool same=true;
+        for(int j=0;j<6;++j) same &= std::abs(value(tubforge::RigEffects::ids[j+8])-shapes[k][j])<.02f;
+        if (same) shape=k;
+    }
+    const juce::String headings[]{"SMART GATE","DRIVE","AMP","CABINET","MATCH EQ","REVERB","LIMITER"};
+    auto shortName=[](const juce::String& name){
+        return name.startsWith("User: ")?name.substring(6).fromLastOccurrenceOf("/",false,false):name;
     };
-    style(rigTab_, tab == kRigTab);
-    style(gateTab_, tab == kGateTab);
-    style(capturesTab_, tab == kCapturesTab);
-    style(reverbTab_, tab == kReverbTab);
-    repaint();
+    const juce::String names[]{"4-band",pedalNames[drive],shortName(ampName_),shortName(cabName_),shape<0?juce::String("Custom"):eqNames[shape],
+        tubforge::reverb::typeNames()[rv],"Peak"};
+    const juce::String info[]{"Expander","Pre-amp",trained_?"(noise trained)":"Original","Impulse response","Post-cab","Stereo",before?"Pre-reverb":"Output"};
+    bool on[]{gate,drive!=0&&value("driveOn")>.5f,value("ampOn")>.5f,cab,eq,room,lim&&value("limOn")>.5f};
+    for(int i=0;i<7;++i)
+        blocks_[i].configure(i,headings[i],names[i],on[i]?info[i]:juce::String("Bypassed"),
+            !matching_ && block_==i,on[i],i==1?drive:i==4?shape:0);
+    swap_.setButtonText(before?"Move after reverb":"Move before reverb");
+    auto& entries=visibleGear_;
+    bool paged=block_==RigCard::Amp||block_==RigCard::Cabinet;
+    int count=paged?int(entries.size()):4;
+    page_=juce::jlimit(0,std::max(0,(count-1)/4),page_);
+    int start=page_*4;
+    pageLabel_.setText(count?juce::String(start+1)+" - "+juce::String(std::min(count,start+4))+" / "+juce::String(count):"Empty",juce::dontSendNotification);
+    emptyGear_.setVisible(paged && !matching_ && !libraryOpen_ && count==0);
+    prev_.setEnabled(start>0); next_.setEnabled(start+4<count);
+    bool canTrain=false;
+    for(auto& a:amps_) if(a.name==ampName_&&a.usable)canTrain=true;
+    train_.setEnabled(canTrain && !processor_.isCapturing() && !processor_.isRecordingDi());
+    juce::String text=headings[block_]+"    "+names[block_];
+    if(block_==RigCard::Limiter) text+="     Reduction "+juce::String(processor_.gainReduction(),1)+" dB";
+    section_.setText(text,juce::dontSendNotification);
+    for(int j=0;j<4;++j)
+    {
+        int i=start+j;
+        auto& card=models_[j];
+        bool show=!matching_ && !libraryOpen_ && (paged||block_==RigCard::Drive||block_==RigCard::Equalizer) && i<count;
+        card.setVisible(show);
+        auto& toggle=matchGear_[j];
+        const bool custom=show && paged && entries[i].from=="Yours";
+        toggle.setVisible(custom);
+        if(custom && toggle.getComponentID()!=entries[i].file.getFullPathName()){
+            toggle.setComponentID(entries[i].file.getFullPathName());
+            toggle.setToggleState(processor_.includedInMatching(entries[i].file),juce::dontSendNotification);
+            toggle.setEnabled(entries[i].usable);
+        }
+        if(!show)continue;
+        card.setEnabled(!processor_.isCapturing() && (!paged||entries[i].usable));
+        if(paged)
+        {
+            auto& e=entries[i];
+            auto credit=e.from.startsWith("Stock")?e.from.replace("Stock - ","")+" / GPL-3.0":e.from;
+            if(block_==RigCard::Amp && e.from!="Yours") credit=e.kind+" / "+credit;
+            if(!e.usable) credit=e.why;
+            else if(custom) credit=e.section.isNotEmpty()?e.section:juce::String(block_==RigCard::Amp?"NAM capture":"WAV impulse");
+            if(e.embeddedDrive.isNotEmpty()) credit+=" / fixed "+e.embeddedDrive;
+            const auto title=e.from=="Yours"?e.file.getFileNameWithoutExtension():e.name;
+            card.configure(block_,{},title,credit,(block_==RigCard::Amp?ampName_:cabName_)==e.name,true,i,custom);
+        }
+        else if(block_==RigCard::Drive)
+            card.configure(block_,{},pedalNames[j+1],juce::StringArray{"Clean boost","Mid-focused overdrive","Hard drive","Full-range drive"}[j],drive==j+1,true,j+1);
+        else card.configure(block_,{},eqNames[j],j?"Six-band trim":"Zero trim",shape==j,true,j);
+    }
 }
 
 TubForgeMainView::~TubForgeMainView()
@@ -688,18 +1062,27 @@ void TubForgeMainView::browseForFile(bool isDi)
 
 void TubForgeMainView::refreshPresetList()
 {
-    const auto names = TubForgeAudioProcessor::listPresetNames();
+    if (presetBox_.isPopupActive()) return;
+    const auto entries = TubForgeAudioProcessor::listPresets(false);
+    juce::StringArray names;
+    for (const auto& e : entries) names.add(e.presetKey);
     const auto current = processor_.getCurrentPresetName();
     if (names != presetNames_)
     {
         presetNames_ = names;
         presetBox_.clear(juce::dontSendNotification);
-        for (int i = 0; i < presetNames_.size(); ++i)
-            presetBox_.addItem(presetNames_[i], i + 1);
+        juce::String group;
+        int id=1;
+        for (const auto& e : entries)
+        {
+            if (group!=e.section) { group=e.section; presetBox_.addSectionHeading(group); }
+            presetBox_.addItem(e.name,id++);
+        }
+        if(capturesPanel_.isVisible()) capturesPanel_.refresh();
     }
     const int want = presetNames_.indexOf(current);
-    if (want != presetBox_.getSelectedItemIndex())
-        presetBox_.setSelectedItemIndex(want, juce::dontSendNotification);
+    if (want+1 != presetBox_.getSelectedId())
+        presetBox_.setSelectedId(want+1, juce::dontSendNotification);
 }
 
 void TubForgeMainView::timerCallback()
@@ -710,6 +1093,8 @@ void TubForgeMainView::timerCallback()
     {
         presetRefreshCountdown_ = 20;
         refreshPresetList();
+        if(!libraryOpen_ && !matching_ && (block_==RigCard::Amp || block_==RigCard::Cabinet)
+           && gearStamp()!=gearStamp_) updateGear(false);
         refreshProfile = true;
         if (updateFetchWasRunning_ && !updateFetch_.isThreadRunning())
             refreshUpdatesButton();                  // the day's check has just finished
@@ -759,6 +1144,7 @@ void TubForgeMainView::timerCallback()
     captureBtn_.setButtonText(cap ? "CAPTURING..." : "CAPTURE TONE");
 
     captureProgress_ = processor_.getCaptureProgress();
+    if(noticeTicks_>0) --noticeTicks_;
     statusText_ = processor_.getCaptureStatus();
     inMeterDb_ = processor_.getInputLevelDb();
     outMeterDb_ = processor_.getOutputLevelDb();
@@ -772,6 +1158,29 @@ void TubForgeMainView::timerCallback()
     {
         auto prof = processor_.getActiveProfileCopy();
         spectrumDisplay_.setProfile(prof);
+        auto name=juce::String(prof.officialNam.modelName);
+        auto cabTitle=juce::String(prof.cabModelName);
+        if((block_==RigCard::Amp && ampName_!=name)||(block_==RigCard::Cabinet && cabName_!=cabTitle))
+        {
+            const auto& bank=visibleGear_;
+            const auto& current=block_==RigCard::Amp?name:cabTitle;
+            // Keep imports visible on open, and stay on the page just auditioned.
+            const bool alreadyVisible=std::any_of(models_.begin(),models_.end(),[&](const auto& card){
+                return card.isVisible() && card.variant>=0 && card.variant<int(bank.size()) && bank[card.variant].name==current;
+            });
+            if(!alreadyVisible){
+                page_=0;
+                if(!bank.empty() && bank.front().from!="Yours")
+                    for (int i=0;i<int(bank.size());++i)
+                        if(bank[i].name==current) page_=i/4;
+            }
+        }
+        ampName_=name.isNotEmpty()?name:juce::String(prof.name);
+        embeddedDrive_.clear();
+        for (const auto& amp:amps_)
+            if(amp.name==ampName_) { embeddedDrive_=amp.embeddedDrive; break; }
+        cabName_=cabTitle;
+        trained_=prof.noiseTrained;
         juce::String shortText;
         const auto dot = juce::String::fromUTF8("   \xc2\xb7   ");
         auto cabName = juce::String(prof.cabModelName).replace("Matched Cab + Articulation", "Matched cab");
@@ -800,7 +1209,8 @@ void TubForgeMainView::timerCallback()
         }
     }
     repaint(0, 0, getWidth(), 54);              // meters
-    repaint(16, 300 + kBodyY, getWidth() - 32, 30);      // status line
+    refreshRig();
+    repaint(16,297,getWidth()-32,30);
 }
 
 void TubForgeMainView::paint(juce::Graphics& g)
@@ -845,39 +1255,33 @@ void TubForgeMainView::paint(juce::Graphics& g)
         tubforge::look::drawMeterRow(g, rows, "OUT", outMeter_);
     }
 
-    if (gateShown_) return;                  // the Gate tab paints itself
-
-    // Status & progress bar
-    auto statusRect = juce::Rectangle<int>(16, 302 + kBodyY, getWidth() - 32, 26);
+    if(libraryOpen_) return;
+    g.setColour(kBorderCol);
+    g.fillRect(20,228,830,3);
+    auto status=juce::Rectangle<int>(16,299,848,26);
     g.setColour(kPanelBg);
-    g.fillRoundedRectangle(statusRect.toFloat(), 5.0f);
-    if (captureProgress_ > 0.01f && captureProgress_ < 0.999f)
+    g.fillRoundedRectangle(status.toFloat(),4);
+    if(processor_.isCapturing())
     {
-        g.setColour(kAccentOrange.withAlpha(0.38f));
-        g.fillRoundedRectangle(statusRect.toFloat().withWidth(statusRect.getWidth() * captureProgress_), 5.0f);
+        g.setColour(kAccentOrange.withAlpha(.36f));
+        g.fillRoundedRectangle(status.toFloat().withWidth(848*captureProgress_),4);
     }
     g.setColour(kTextPrimary);
-    g.setFont(juce::FontOptions(12.0f));
-    g.drawText(statusText_, statusRect.reduced(10, 0).withRight(rigLabel_.getX() - 12), juce::Justification::centredLeft, true);
+    g.setFont(juce::FontOptions(12.f));
+    g.drawText(noticeTicks_>0?gearNotice_:statusText_,status.reduced(8,0),juce::Justification::centredLeft);
+    if(!matching_ && block_!=RigCard::Gate && block_!=RigCard::Reverb)
+    {
+        g.setColour(kPanelBg);
+        g.fillRoundedRectangle(12,330,856,388,7);
+        g.setColour(kBorderCol);
 
-    // the capture controls (left) and the presets (right) are two things: a thin divider between them
-    g.setColour(kBorderCol);
-    g.fillRect(477, 264 + kBodyY, 1, 28);
-
-    // Amp section panel background
-    auto ampPanel = juce::Rectangle<int>(16, 526 + kBodyY, getWidth() - 32, 150);
-    g.setGradientFill(juce::ColourGradient(juce::Colour(0xff1c1c1f), 0.0f, static_cast<float>(ampPanel.getY()),
-                                           juce::Colour(0xff121214), 0.0f, static_cast<float>(ampPanel.getBottom()), false));
-    g.fillRoundedRectangle(ampPanel.toFloat(), 6.0f);
-    g.setColour(juce::Colour(0xff2c2c31));
-    g.drawRoundedRectangle(ampPanel.toFloat(), 6.0f, 1.0f);
-    for (auto pt : { ampPanel.getTopLeft().translated(8, 8), ampPanel.getTopRight().translated(-8, 8),
-                     ampPanel.getBottomLeft().translated(8, -8), ampPanel.getBottomRight().translated(-8, -8) })
-    {                                                         // the faceplate's screws
-        g.setColour(juce::Colour(0xff3a3a40));
-        g.fillEllipse(static_cast<float>(pt.x) - 3.0f, static_cast<float>(pt.y) - 3.0f, 6.0f, 6.0f);
-        g.setColour(juce::Colour(0xff151517));
-        g.drawLine(static_cast<float>(pt.x) - 2.0f, static_cast<float>(pt.y) + 2.0f, static_cast<float>(pt.x) + 2.0f, static_cast<float>(pt.y) - 2.0f, 1.0f);
+        g.drawHorizontalLine(366,22,858);
+        g.setColour(kTextMuted);
+        if(block_==RigCard::Limiter)
+        {
+            g.drawText("STEREO LINKED    /    SAMPLE PEAK    /    ZERO LATENCY",24,392,800,20,juce::Justification::centred);
+            g.drawText(before_?"Reverb can exceed the ceiling in this position.":"Ceiling applies to the final rig output.",24,578,800,20,juce::Justification::centred);
+        }
     }
 }
 
@@ -887,79 +1291,102 @@ void TubForgeMainView::resized()
     tuner_.setBounds(290, 5, (isStandalone() ? getWidth() - 16 : meterX() - 8) - 290, 44);   // the program has its meters beside STANDBY
     updatesBtn_.setBounds(186, 17, 96, 20);                   // right of the name, small
     // second row: the program at the left, the tabs at the right in the order of the signal
-    programBar_.setBounds(18, 60, 420, 26);
-    {
-        int x = getWidth() - 16;
-        for (auto [b, w] : { std::pair<juce::TextButton*, int> { &capturesTab_, 88 }, { &reverbTab_, 76 }, { &rigTab_, 60 }, { &gateTab_, 64 } })
-        {
-            x -= w;
-            b->setBounds(x, 59, w, 28);
-            x -= 6;
-        }
-    }
-    for (auto* panel : { static_cast<juce::Component*>(&capturesPanel_), static_cast<juce::Component*>(&gatePanel_),
-                         static_cast<juce::Component*>(&reverbPanel_) })
-        panel->setBounds(0, kHeaderH, getWidth(), getHeight() - kHeaderH);
-
-    // Drop zones row; the play buttons (and the DI's remove button) sit at the right end of each zone
-    const int halfW = (getWidth() - 48) / 2;
-    diDropZone_.setBounds(16, 64 + kBodyY, halfW, 74);
-    targetDropZone_.setBounds(32 + halfW, 64 + kBodyY, halfW, 74);
-    diPlayBtn_.setBounds(diDropZone_.getRight() - 12 - 32, diDropZone_.getY() + 21, 32, 32);
-    clearDiBtn_.setBounds(diPlayBtn_.getX() - 8 - 28, diDropZone_.getY() + 23, 28, 28);
-    songPlayBtn_.setBounds(targetDropZone_.getRight() - 12 - 32, targetDropZone_.getY() + 21, 32, 32);
-
-    // Row 1 under drop zones: file browsing & live DI rec
-    browseDiBtn_.setBounds(16, 144 + kBodyY, 110, 28);
-    recordDiBtn_.setBounds(132, 144 + kBodyY, 130, 28);
-    browseTargetBtn_.setBounds(32 + halfW, 144 + kBodyY, 130, 28);
-    targetModeBox_.setBounds(168 + halfW, 144 + kBodyY, halfW - 136, 28);
-
-    // the whole song, with the part that is captured
-    songStrip_.setBounds(16, 180 + kBodyY, getWidth() - 32, 74);
-
-    // Row 2: Capture Engine selector + big CAPTURE TONE button + presets
-    engineModeBox_.setBounds(16, 262 + kBodyY, 250, 32);
-    captureBtn_.setBounds(274, 262 + kBodyY, 200, 32);
-    presetBox_.setBounds(482, 262 + kBodyY, 250, 32);
-    loadPresetBtn_.setBounds(740, 262 + kBodyY, 58, 32);
-    savePresetBtn_.setBounds(806, 262 + kBodyY, 58, 32);
-
-    // status line: the status at the left, the amp and cab at the right
-    {
-        const int w = juce::jlimit(120, 470, juce::roundToInt(juce::GlyphArrangement::getStringWidth(
-                          juce::Font(juce::FontOptions(11.5f, juce::Font::bold)), rigLabel_.getText())) + 16);
-        rigLabel_.setBounds(getWidth() - 16 - w - 4, 302 + kBodyY, w, 26);
-    }
-
-    // Spectrum display
-    spectrumDisplay_.setBounds(16, 336 + kBodyY, getWidth() - 32, 182);
-
-    // 9 Amp Knobs + Cab IR controls
-    const int top = 526 + kBodyY;
-    const int knobY = top + 24;
-    const int knobW = 82;
-    const int knobH = 88;
-    const int startX = 24;
-    const int gap = 9;
-
-    auto placeKnob = [&](int idx, juce::Slider& s, juce::Label& l) {
-        const int x = startX + idx * (knobW + gap);
-        l.setBounds(x, top + 6, knobW, 18);
-        s.setBounds(x, knobY, knobW, knobH);
+    programBar_.setBounds(16,58,437,26);
+    library_.setBounds(759,58,105,26);
+    library_.setButtonText(libraryOpen_?"Back to rig":"Library");
+    if(!libraryOpen_) library_.setBounds(350,126,103,28);
+    capturesPanel_.setVisible(libraryOpen_);
+    capturesPanel_.setBounds(0,90,880,638);
+    if(libraryOpen_) capturesPanel_.toFront(false);
+    auto place=[](juce::Component& c,bool visible,int x,int y,int w,int h){
+        c.setBounds(x,y,w,h);
+        c.setVisible(visible);
     };
+    const bool main=!libraryOpen_;
+    const bool edit=main&&!matching_;
+    const bool amp=edit&&block_==RigCard::Amp, cabinet=edit&&block_==RigCard::Cabinet;
+    const bool limiting=edit&&block_==RigCard::Limiter;
+    const bool input=main&&(matching_||amp);
+    gateShown_=!input;
+    place(match_,main,16,126,182,28);
+    match_.setButtonText(matching_?"Close match":"Match song");
+    place(presetBox_,main,16,91,437,29);
+    place(loadPresetBtn_,main,204,126,67,28);
+    place(savePresetBtn_,main,277,126,67,28);
+    place(spectrumDisplay_,main,463,56,403,101);
+    rigLabel_.setVisible(false);
+    limiterToggle_.setVisible(false);
+    int x=16;
+    for(int i=0;i<7;++i)
+    {
+        int idx=hasLimit_&&before_&&i>=5?11-i:i;
+        int w=hasLimit_?(i==2?158:i==3?124:104):(i==2?183:i==3?143:113);
+        place(blocks_[idx],main&&(i!=6||hasLimit_),x,166,w,127);
+        if(i!=6||hasLimit_)x+=w+7;
+    }
+    place(add_,main&&!hasLimit_,x,211,34,34);
+    place(gatePanel_,edit&&block_==RigCard::Gate,0,326,880,402);
+    place(reverbPanel_,edit&&block_==RigCard::Reverb,0,326,880,402);
+    const bool browse=edit&&block_!=RigCard::Gate&&block_!=RigCard::Reverb;
+    const bool bank=amp||cabinet;
+    place(section_,browse&&!bank,16,334,440,28);
+    importGear_.setButtonText(cabinet?"Import IR":"Import NAM");
+    place(gearSearch_,bank,16,334,142,28);
+    place(origin_,bank,164,334,82,28);
+    place(folder_,bank,252,334,131,28);
+    place(importGear_,bank,389,334,105,28);
+    place(openGear_,bank,500,334,106,28);
+    place(syncGear_,bank,612,334,86,28);
+    emptyGear_.setBounds(16,372,848,113);
+    for(int i=0;i<4;++i){
+        matchGear_[i].setBounds(16+i*214,486,206,22);
+        if(!bank) matchGear_[i].setVisible(false);
+    }
+    if(!bank) emptyGear_.setVisible(false);
+    place(prev_,amp||cabinet,706,334,36,27);
+    place(pageLabel_,amp||cabinet,745,334,77,27);
+    place(next_,amp||cabinet,828,334,36,27);
+    place(driveNote_,browse&&block_==RigCard::Drive,16,490,embeddedDrive_.isEmpty()?848:630,28);
+    place(rematch_,browse&&block_==RigCard::Drive&&embeddedDrive_.isNotEmpty(),649,490,215,28);
+    place(swap_,limiting,568,334,195,28);
+    place(remove_,limiting,769,334,95,28);
+    for(int i=0;i<4;++i)
+        place(models_[i],browse&&!limiting,16+i*214,372,206,113);
+    place(train_,amp,665,517,199,31);
+    place(browseDiBtn_,input,matching_?16:401,matching_?433:517,110,31);
+    place(recordDiBtn_,input,matching_?132:517,matching_?433:517,140,31);
+    place(diDropZone_,input,16,matching_?348:511,matching_?416:378,matching_?74:44);
+    place(diPlayBtn_,input,diDropZone_.getRight()-40,diDropZone_.getBounds().getCentreY()-15,30,30);
+    place(clearDiBtn_,input&&lastDiSec_>0&&!processor_.isRecordingDi(),diPlayBtn_.getX()-35,diPlayBtn_.getY(),29,30);
+    place(targetDropZone_,matching_,448,348,416,74);
+    place(songPlayBtn_,matching_,820,370,32,32);
+    place(browseTargetBtn_,matching_,448,433,128,31);
+    place(pasteSong_,matching_,583,433,71,31);
+    place(targetModeBox_,matching_,661,433,203,31);
+    place(songStrip_,matching_,16,482,848,92);
+    place(engineModeBox_,matching_,16,590,370,38);
+    place(captureBtn_,matching_,396,590,468,38);
+    if (matching_) captureBtn_.setTooltip("Search amp and cabinet pairs, test a drive, train on your DI, then refine EQ.");
+    auto knob=[&](int i,int count,juce::Slider& s,juce::Label& l,bool show,int top) {
+        int width=828/count;
+        int left=26+width*i;
+        place(l,show,left,top,width,18);
+        place(s,show,left,top+20,width,92);
+    };
+    juce::Slider* sliders[]{&inputKnob_,&gateKnob_,&gainKnob_,&tightKnob_,&bassKnob_,&midKnob_,&trebleKnob_,&presenceKnob_,&outputKnob_};
+    juce::Label* labels[]{&inputLbl_,&gateLbl_,&gainLbl_,&tightLbl_,&bassLbl_,&midLbl_,&trebleLbl_,&presenceLbl_,&outputLbl_};
+    for(int i=0;i<9;++i)knob(i,9,*sliders[i],*labels[i],amp,565);
+    for(int i=0;i<15;++i){
+        int kind=i<3?1:i<6?3:i<12?4:6;
+        knob(kind==4?i-6:i%3,kind==4?6:3,fxKnobs_[i],fxLabels_[i],browse&&block_==kind,limiting?432:523);
+    }
+    cabToggle_.setVisible(false);
+    settingsRow_.setVisible(false);
 
-    placeKnob(0, inputKnob_, inputLbl_);
-    placeKnob(1, gateKnob_, gateLbl_);
-    placeKnob(2, gainKnob_, gainLbl_);
-    placeKnob(3, tightKnob_, tightLbl_);
-    placeKnob(4, bassKnob_, bassLbl_);
-    placeKnob(5, midKnob_, midLbl_);
-    placeKnob(6, trebleKnob_, trebleLbl_);
-    placeKnob(7, presenceKnob_, presenceLbl_);
-    placeKnob(8, outputKnob_, outputLbl_);
-
-    cabToggle_.setBounds(getWidth() - 210, top + 118, 82, 24);
-    settingsRow_.setBounds(24, top + 116, 430, 26);
-    loadCabBtn_.setBounds(getWidth() - 122, top + 116, 98, 26);
+    if(browse&&!limiting)
+    {
+        int count=bank?int(visibleGear_.size()):4;
+        for(int i=0;i<4;++i)models_[i].setVisible(page_*4+i<count);
+    }
+    repaint();
 }

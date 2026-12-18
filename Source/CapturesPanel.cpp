@@ -17,6 +17,14 @@ void CapturesPanel::ListModel::paintListBoxItem(int row, juce::Graphics& g, int 
 {
     if (row < 0 || row >= getNumRows()) return;
     const auto& e = rows[static_cast<size_t>(row)];
+    if (presets && e.presetKey.isEmpty())
+    {
+        g.fillAll(kBtn);
+        g.setColour(kOrange);
+        g.setFont(juce::FontOptions(12.f,juce::Font::bold));
+        g.drawText(e.section,8,0,w-16,h,juce::Justification::centredLeft,true);
+        return;
+    }
     if (selected) g.fillAll(juce::Colour(0xff1e1e22));
     const bool yours = e.from == "Yours";
     g.setFont(juce::FontOptions(12.0f));
@@ -32,9 +40,10 @@ void CapturesPanel::ListModel::paintListBoxItem(int row, juce::Graphics& g, int 
     {   // which engine trained it, and whether its source is here to retrain it
         g.setFont(juce::FontOptions(11.0f));
         g.setColour(e.hasSource ? kGreen : kMuted);
-        g.drawText((e.engine.isNotEmpty() ? "engine " + e.engine : juce::String("older engine"))
+        g.drawText((e.engine.endsWith("-modular") ? juce::String("Modular") : e.engine.isEmpty() ? juce::String("Legacy") : e.engine)
                        + juce::String::fromUTF8("  \xc2\xb7  ") + (e.hasSource ? "source kept" : "no source"),
-                   kNameW + 4, 0, w - kNameW - 78, h, juce::Justification::centredLeft, true);
+                   kNameW + 4, 0, w - kNameW - 10, h, juce::Justification::centredLeft, true);
+        return;
         g.setFont(juce::FontOptions(12.0f));
     }
     if (!e.usable)
@@ -57,6 +66,7 @@ juce::String CapturesPanel::ListModel::getTooltipForRow(int row)
 {
     if (row < 0 || row >= getNumRows()) return {};
     const auto& e = rows[static_cast<size_t>(row)];
+    if (presets && e.presetKey.isEmpty()) return e.section;
     return e.name + "\n" + shownPath(e.file) + (e.usable ? juce::String() : "\n" + e.why)
          + (presets ? juce::String(e.hasSource ? "\nIts capture source is kept on this PC: Retrain runs today's engine on it."
                                                : "\nNo capture source on this PC (captured before 0.1.11, or made elsewhere).") : juce::String());
@@ -82,7 +92,7 @@ CapturesPanel::CapturesPanel()
         addAndMakeVisible(*l);
     }
     presetModel_.presets = true;
-    for (auto* b : { &refreshBtn_, &addBtn_, &openPresetsBtn_, &openAmpsBtn_, &copyPathBtn_, &retrainBtn_ })
+    for (auto* b : { &refreshBtn_, &addBtn_, &openPresetsBtn_, &openStockBtn_, &openAmpsBtn_, &copyPathBtn_, &retrainBtn_, &playAmpBtn_, &trainAmpBtn_ })
     {
         b->setColour(juce::TextButton::buttonColourId, kBtn);
         b->setColour(juce::TextButton::textColourOffId, kText);
@@ -90,7 +100,17 @@ CapturesPanel::CapturesPanel()
     }
     refreshBtn_.setTooltip("Look again for amp captures and presets");
     addBtn_.setTooltip("Copy .nam files into your amps folder");
-    openPresetsBtn_.setTooltip("Open your presets folder");
+    openPresetsBtn_.setTooltip("Open stock and personal presets in Explorer");
+    openStockBtn_.setTooltip("Open the whole TubeForge folder for backup or restore.");
+    openStockBtn_.onClick=[] {
+        auto dir=TubForgeAudioProcessor::libraryRoot();
+        if(dir.isDirectory()) dir.startAsProcess();
+    };
+    presetModel_.onDouble=[this](int row){
+        if (row<0 || row>=presetModel_.getNumRows()) return;
+        auto key=presetModel_.rows[size_t(row)].presetKey;
+        if (key.isNotEmpty() && onLoad) onLoad(key);
+    };
     openAmpsBtn_.setTooltip("Open your amps folder");
     copyPathBtn_.setTooltip("Copy the folder's path");
 
@@ -100,14 +120,22 @@ CapturesPanel::CapturesPanel()
         const int row = presetList_.getSelectedRow();
         if (row < 0 || row >= presetModel_.getNumRows()) { note_ = "Click a preset in the list first."; repaint(); return; }
         const auto& e = presetModel_.rows[static_cast<size_t>(row)];
+        if(e.presetKey.isEmpty()) { note_="Select a preset below the folder heading."; repaint(); return; }
         if (!e.hasSource) { note_ = "No capture source is kept for \"" + e.name + "\" on this PC, so it cannot be retrained."; repaint(); return; }
         note_.clear();
-        if (onRetrain) onRetrain(e.name);
+        if (onRetrain) onRetrain(e.presetKey);
     };
+    playAmpBtn_.setTooltip("Click an amp in the list, then Play amp: it plays as it is, with the current cabinet and no matching. "
+                           "Double-click an amp does the same.");
+    trainAmpBtn_.setTooltip("Teaches the chosen amp to ignore the noise on your DI (load or record your DI first), then saves it as a "
+                            "preset \"<amp> (trained)\". Takes a few minutes. You can always play the amp untrained with Play amp.");
+    playAmpBtn_.onClick = [this] { withSelectedAmp(onPlayAmp); };
+    trainAmpBtn_.onClick = [this] { withSelectedAmp(onTrainAmp); };
+    ampModel_.onDouble = [this](int row) { withSelectedAmp(onPlayAmp, row); };
     refreshBtn_.onClick = [this] { note_.clear(); refresh(); };
     addBtn_.onClick = [this] { addFiles(); };
     openAmpsBtn_.onClick = [] { TubForgeAudioProcessor::getUserAmpsDirectory().startAsProcess(); };
-    openPresetsBtn_.onClick = [] { TubForgeAudioProcessor::getPresetsDirectory().startAsProcess(); };
+    openPresetsBtn_.onClick = [] { TubForgeAudioProcessor::getPresetsDirectory().getParentDirectory().startAsProcess(); };
     copyPathBtn_.onClick = [this] {
         juce::SystemClipboard::copyTextToClipboard(TubForgeAudioProcessor::getUserAmpsDirectory().getFullPathName());
         note_ = "Path copied.";
@@ -129,6 +157,7 @@ void CapturesPanel::timerCallback()
     if (wasBusy_ && !busy) refresh();          // a capture or retrain just finished: the new preset is in the list
     if (busy || wasBusy_) repaint(presetHead_);
     retrainBtn_.setEnabled(!busy);
+    trainAmpBtn_.setEnabled(!busy);
     wasBusy_ = busy;
 }
 
@@ -136,7 +165,19 @@ void CapturesPanel::refresh()
 {
     ampsFolderText_ = shownPath(TubForgeAudioProcessor::getUserAmpsDirectory());     // not in paint: it touches the disk
     ampModel_.rows = TubForgeAudioProcessor::listAmpCaptures();
-    presetModel_.rows = TubForgeAudioProcessor::listPresets();
+    presetList_.deselectAllRows();
+    presetModel_.rows.clear();
+    juce::String section;
+    for (const auto& entry:TubForgeAudioProcessor::listPresets())
+    {
+        if (section!=entry.section)
+        {
+            Entry header;
+            header.section=section=entry.section;
+            presetModel_.rows.push_back(header);
+        }
+        presetModel_.rows.push_back(entry);
+    }
     int stock = 0, yours = 0, bad = 0;
     for (const auto& e : ampModel_.rows)
     {
@@ -147,12 +188,23 @@ void CapturesPanel::refresh()
     ampCounts_ = juce::String(stock) + " stock" + juce::String::fromUTF8("  \xc2\xb7  ") + juce::String(yours) + " yours"
                + (bad > 0 ? juce::String::fromUTF8("  \xc2\xb7  ") + juce::String(bad) + " not usable" : juce::String());
     int ps = 0, py = 0;
-    for (const auto& e : presetModel_.rows) (e.from == "Yours" ? py : ps)++;
+    for (const auto& e : presetModel_.rows) if(e.presetKey.isNotEmpty()) (e.from == "Yours" ? py : ps)++;
     presetCounts_ = juce::String(ps) + " stock" + juce::String::fromUTF8("  \xc2\xb7  ") + juce::String(py)
-                  + " yours" + juce::String::fromUTF8("  \xc2\xb7  ") + "in the preset list on the Rig tab";
+                  + " yours" + juce::String::fromUTF8("  \xc2\xb7  ") + "in the pedalboard preset list";
     ampList_.updateContent();
     presetList_.updateContent();
     repaint();
+}
+
+void CapturesPanel::withSelectedAmp(const std::function<void(const juce::File&, const juce::String&)>& fn, int row)
+{
+    if (row < 0) row = ampList_.getSelectedRow();
+    if (row < 0 || row >= ampModel_.getNumRows()) { note_ = "Click an amp in the list first."; repaint(); return; }
+    const auto& e = ampModel_.rows[static_cast<size_t>(row)];
+    if (!e.usable) { note_ = "\"" + e.name + "\" can't be played: " + e.why; repaint(); return; }
+    note_.clear();
+    repaint();
+    if (fn) fn(e.file, e.name);
 }
 
 void CapturesPanel::addFiles()
@@ -161,18 +213,8 @@ void CapturesPanel::addFiles()
     chooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
                           | juce::FileBrowserComponent::canSelectMultipleItems,
         [this](const juce::FileChooser& fc) {
-            const auto dir = TubForgeAudioProcessor::getUserAmpsDirectory();
-            int added = 0, bad = 0;
-            juce::String lastWhy;
-            for (const auto& f : fc.getResults())
-            {
-                juce::String why;
-                if (!TubForgeAudioProcessor::checkNamFile(f, why)) { ++bad; lastWhy = f.getFileName() + ": " + why; continue; }
-                if (f.copyFileTo(dir.getChildFile(f.getFileName()))) ++added;
-            }
-            if (added + bad == 0) return;
-            note_ = "Added " + juce::String(added) + (added == 1 ? " capture." : " captures.");
-            if (bad > 0) note_ << "  Not added: " << lastWhy << (bad > 1 ? " (and " + juce::String(bad - 1) + " more)" : juce::String());
+            if(fc.getResults().isEmpty()) return;
+            note_=TubForgeAudioProcessor::importGear(fc.getResults(),false).message;
             refresh();
         });
 }
@@ -185,17 +227,27 @@ void CapturesPanel::resized()
     left_ = r;
 
     auto l = left_.reduced(12, 10);
-    ampHead_ = l.removeFromTop(64);
+    ampHead_ = l.removeFromTop(94);
     auto btns = ampHead_.withHeight(28).removeFromRight(184);
     addBtn_.setBounds(btns.removeFromRight(90));
     btns.removeFromRight(6);
     refreshBtn_.setBounds(btns);
-    const int listH = (l.getHeight() - 70) * 3 / 5;
+    const int listH = (l.getHeight() - 100) * 3 / 5;
+    {
+        auto row = ampHead_.withTrimmedTop(40).removeFromTop(26);
+        playAmpBtn_.setBounds(row.removeFromLeft(90));
+        row.removeFromLeft(6);
+        trainAmpBtn_.setBounds(row.removeFromLeft(140));
+    }
     ampList_.setBounds(l.removeFromTop(listH));
     l.removeFromTop(12);
     presetHead_ = l.removeFromTop(48);
-    openPresetsBtn_.setBounds(presetHead_.withHeight(28).removeFromRight(104));
-    retrainBtn_.setBounds(presetHead_.withHeight(28).removeFromRight(190).removeFromLeft(80));
+    auto buttons=presetHead_.withHeight(28);
+    openPresetsBtn_.setBounds(buttons.removeFromRight(100));
+    buttons.removeFromRight(6);
+    openStockBtn_.setBounds(buttons.removeFromRight(109));
+    buttons.removeFromRight(6);
+    retrainBtn_.setBounds(buttons.removeFromRight(78));
     presetList_.setBounds(l);
 
     guide_ = right_.reduced(14, 12);
@@ -214,10 +266,12 @@ void CapturesPanel::paint(juce::Graphics& g)
     // amps
     g.setColour(kText);
     g.setFont(juce::FontOptions(13.0f, juce::Font::bold));
-    g.drawText("AMPS THE ENGINE CAN PICK FROM", ampHead_.getX(), ampHead_.getY(), 320, 18, juce::Justification::centredLeft);
+    g.drawText("AMP CAPTURES", ampHead_.getX(), ampHead_.getY(), 320, 18, juce::Justification::centredLeft);
     g.setColour(kMuted);
     g.setFont(juce::FontOptions(11.0f));
     g.drawText(ampCounts_, ampHead_.getX(), ampHead_.getY() + 19, ampHead_.getWidth() - 190, 16, juce::Justification::centredLeft, true);
+    g.drawText("Play an amp or train it on your DI.", ampHead_.getX() + 246, ampHead_.getY() + 46,
+               ampHead_.getWidth() - 246, 16, juce::Justification::centredLeft, true);
     g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
     const int hy = ampHead_.getBottom() - 16;
     g.drawText("NAME", ampHead_.getX() + 22, hy, 100, 14, juce::Justification::centredLeft);
@@ -236,7 +290,7 @@ void CapturesPanel::paint(juce::Graphics& g)
     {
         const auto busy = busyText ? busyText() : juce::String();
         if (busy.isNotEmpty()) g.setColour(kOrange);
-        g.drawText(busy.isNotEmpty() ? busy : presetCounts_, presetHead_.getX(), presetHead_.getY() + 19, presetHead_.getWidth() - 200, 16,
+        g.drawText(busy.isNotEmpty() ? busy : presetCounts_, presetHead_.getX(), presetHead_.getY() + 29, presetHead_.getWidth(), 16,
                    juce::Justification::centredLeft, true);
     }
 
@@ -279,7 +333,7 @@ void CapturesPanel::paint(juce::Graphics& g)
     const juce::String tips[] = {
         juce::String::fromUTF8("\xc2\xb7 Use captures of the amp alone, without a cabinet: TubeForge matches the cabinet itself."),
         juce::String::fromUTF8("\xc2\xb7 WaveNet .nam files (most captures today). Others are listed as not usable."),
-        juce::String::fromUTF8("\xc2\xb7 A preset keeps its amp inside it, so it still plays if you remove the .nam file."),
+        juce::String::fromUTF8("\xc2\xb7 Organise presets in Explorer. Folders become headings. Double-click a preset to play it."),
         juce::String::fromUTF8("\xc2\xb7 Stock amps: community NAM captures, GPL-3.0. Credits are in the engine's Captures folder.") };
     int y = gd.getY() + 338;
     for (const auto& t : tips)

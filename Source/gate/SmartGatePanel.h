@@ -24,6 +24,7 @@ class SmartGatePanel : public juce::Component, private juce::Timer
 public:
     SmartGatePanel(juce::AudioProcessorValueTreeState& state, SmartGate& gate);
     ~SmartGatePanel() override;
+    void useBoardBypass() { onSwitch_.setVisible(false); }
 
     void paint(juce::Graphics& g) override;
     void resized() override;

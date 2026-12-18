@@ -46,6 +46,11 @@ struct AmpCaptureProfile
 {
     std::string name = "Default Modern High-Gain";
     std::string cabModelName = "Default Cab";
+    bool noiseTrained = false, hasBaseCab = false;
+    double cabRate = 0;
+    std::array<float, kCabIrLength> baseCab {};
+    std::vector<float> baseHost;
+    std::string sourceName;
     std::string auditTop3;
     double sampleRate = 44100.0;
     // the cabinet rebuilt for the host's sample rate (see CabRate.h); empty = host runs at sampleRate

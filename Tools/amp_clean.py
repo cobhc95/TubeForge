@@ -245,31 +245,63 @@ def amp_input(di, sr, nsr, in_db, hpf_hz, mid_db, att_b, sus_t):
 _SETUP = {}             # clean_amp(): the amp's input, the noises and the cab are the same in every round of a capture
 
 
-def clean_amp(nam_json, di, sr, in_db, hpf_hz, mid_db, att_b, sus_t, cab_ir, steps=1500, noise_ref_db=-70.0, log=print, device=None, **kw):
+def measured_noise(di, sr, level):
+    """Use stationary quiet spans only. Reject digital silence, attack tails and sustained notes."""
+    hop = int(sr * .05)
+    frames = di[:len(di)//hop*hop].reshape(-1,hop)
+    rms = np.sqrt(np.mean(frames**2,axis=1))
+    for i in range(0,len(rms)-9,2):
+        local = rms[i:i+10]
+        if local.min() < 1e-7 or local.max()>level*.01 or local.max()>1.65*local.min():
+            continue
+        room = frames[i:i+10].flatten()
+        room -= room.mean()
+        spectrum = abs(np.fft.rfft(room*np.hanning(len(room))))**2
+        if spectrum.max() > .40*spectrum.sum():
+            continue
+        room /= np.sqrt(np.mean(room**2))+1e-12
+        # Loop with a crossfade to avoid impulses at the splice.
+        overlap = int(.01*sr)
+        w = np.linspace(0,1,overlap)
+        room[:overlap] = w*room[:overlap] + (1-w)*room[-overlap:]
+        return np.resize(room[:-overlap],len(di))
+    return None
+
+
+def clean_amp(nam_json, di, sr, in_db, hpf_hz, mid_db, att_b, sus_t, cab_ir, steps=1500, noise_ref_db=-70.0, log=print, device=None, pedal_settings=None, **kw):
     """The engine's entry point.  noise_ref_db: centre of the trained noise range, in dB under the DI's playing level."""
     import tubforge_engine as t
     from scipy.signal import resample_poly
     nsr = int(nam_json.get("sample_rate") or 48000)
     di = np.asarray(di, dtype=np.float32)
-    key = (len(di), sr, nsr, in_db, hpf_hz, mid_db, att_b, sus_t, noise_ref_db,
+    key = (len(di), sr, nsr, in_db, hpf_hz, mid_db, att_b, sus_t, noise_ref_db, tuple(pedal_settings or ()),
            hash(np.ascontiguousarray(di[::101]).tobytes()), hash(np.ascontiguousarray(cab_ir).tobytes()))
     hit = _SETUP.get(key)
     if hit is None:
         act = t.extract_active(di, sr, -50.0)
         lvl = float(np.sqrt(np.mean(act ** 2))) + 1e-9 if len(act) else 1e-3
-        x0 = amp_input(di, sr, nsr, in_db, hpf_hz, mid_db, att_b, sus_t)
+        def front(v):
+            if pedal_settings:
+                from rig_bank import pedal
+                v = pedal(v, sr, *pedal_settings)
+            return amp_input(v, sr, nsr, in_db, hpf_hz, mid_db, att_b, sus_t)
+        x0 = front(di)
         ref = lvl * 10 ** (noise_ref_db / 20)
-        deltas = [amp_input(di + ref * nz, sr, nsr, in_db, hpf_hz, mid_db, att_b, sus_t) - x0 for nz in make_noises(len(di), sr)]
+        deltas = [front(di + ref * nz) - x0 for nz in make_noises(len(di), sr)]
+        room = measured_noise(di, sr, lvl)
+        if room is not None:
+            deltas.append(front(di + ref*room) - x0)
+            log("[Clean amp] included the DI's measured noise alongside generated hiss and hum")
         # a DI saved as a 16-bit file: its rounding error follows the notes and is at its worst as they start and die away
         q = (np.round(di * 32768.0) / 32768.0 - di).astype(np.float32)
         q *= ref / (float(np.sqrt(np.mean(q ** 2))) + 1e-12)
-        deltas.append(amp_input(di + q, sr, nsr, in_db, hpf_hz, mid_db, att_b, sus_t) - x0)
+        deltas.append(front(di + q) - x0)
         g = math.gcd(sr, nsr)
         cab = resample_poly(np.asarray(cab_ir, dtype=np.float64), nsr // g, sr // g)[:2048] if sr != nsr else np.asarray(cab_ir)[:2048]
         chords = None
         try:
             peak = float(np.percentile(np.abs(di), 99.9))
-            chords = chord_pool(sr, nsr, peak, int(0.5 * nsr), lambda v: amp_input(v, sr, nsr, in_db, hpf_hz, mid_db, att_b, sus_t))
+            chords = chord_pool(sr, nsr, peak, int(0.5 * nsr), front)
         except Exception as e:
             log(f"[Clean amp] no chord training ({e})")
         _SETUP.clear(); _SETUP[key] = hit = (x0, deltas, cab, chords)

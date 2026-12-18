@@ -36,3 +36,4 @@ build-runtime/
 
 # a reference amp made from the player's own amp or amp sim stays on this machine
 Models/Reference/
+!Captures/Cabinets/*.wav

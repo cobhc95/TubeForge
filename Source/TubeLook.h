@@ -215,7 +215,7 @@ public:
         {
             top = juce::Colour(0xff28282c); bottom = juce::Colour(0xff17171a); edge = juce::Colour(0xff3a3a40);
         }
-        if (over) { top = top.brighter(0.10f); bottom = bottom.brighter(0.10f); }
+        if (over) { edge=kGlow; top = top.brighter(0.10f); bottom = bottom.brighter(0.10f); }
         if (down) std::swap(top, bottom);
         if (!b.isEnabled()) { top = top.withMultipliedAlpha(0.5f); bottom = bottom.withMultipliedAlpha(0.5f); }
 
@@ -259,6 +259,11 @@ public:
         const float angle = start + pos * (end - start);
         const float rk = R * 0.80f;
 
+        if(s.isEnabled() && s.isMouseOverOrDragging(true))
+        {
+            g.setColour(kGlow.withAlpha(.75f));
+            g.drawEllipse(c.x-rk-1,c.y-rk-1,2*rk+2,2*rk+2,1.4f);
+        }
         // the scale: dots around the knob, lit up to the value
         for (int i = 0; i <= 10; ++i)
         {
@@ -302,9 +307,10 @@ public:
     {
         if (isClassic(box)) { LookAndFeel_V4::drawComboBox(g, w, h, down, bx, by, bw, bh, box); return; }
         const auto r = juce::Rectangle<float>(0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h)).reduced(0.5f);
-        g.setColour(kWell);
+        const bool hover=box.isEnabled() && (box.isMouseOver(true)||down||box.isPopupActive());
+        g.setColour(hover ? kWell.brighter(.12f) : kWell);
         g.fillRoundedRectangle(r, 3.0f);
-        g.setColour(box.hasKeyboardFocus(true) ? kOrange.withAlpha(0.6f) : juce::Colour(0xff2e2e33));
+        g.setColour(hover ? kGlow : box.hasKeyboardFocus(true) ? kOrange.withAlpha(0.6f) : juce::Colour(0xff2e2e33));
         g.drawRoundedRectangle(r, 3.0f, 1.0f);
         juce::Path arrow;
         const float ax = static_cast<float>(w) - 16.0f, ay = static_cast<float>(h) * 0.5f;

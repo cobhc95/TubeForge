@@ -5,6 +5,7 @@
 
 #include "dsp/AmpProfile.h"
 #include "dsp/TubeAmpEngine.h"
+#include "dsp/RigEffects.h"
 #include "dsp/ToneMatcher.h"
 #include "gate/SmartGateParams.h"
 #include "reverb/RoomReverb.h"
@@ -46,6 +47,12 @@ public:
 private:
     std::atomic<float> listenGain_ { 1.0f };
     float listenGainNow_ = 1.0f;
+    // Limiter (the "limiter" switch): the last stage of the rig, no look-ahead so no delay.  limGain_ is the audio thread's gain.
+    std::atomic<float> *ampOn_{}, *limOn_{}, *driveOn_{};
+    std::atomic<float>* limiterRef_ = nullptr;
+    tubforge::RigEffects rig_;
+    bool lastEq_ = true;
+    std::atomic<float> reduction_ {0};
 public:
 
     juce::AudioProcessorEditor* createEditor() override;
@@ -120,6 +127,7 @@ public:
     bool loadCustomCabIrFile(const juce::File& file);
 
     // Presets: every matched song is a .tubforge file in Documents/TubeForge - Unified/Presets
+    static juce::File libraryRoot();
     static juce::File getPresetsDirectory();
     static juce::File getStockPresetsDirectory();
 
@@ -133,13 +141,34 @@ public:
         juce::String why;                  // when not usable
         juce::String engine;               // presets: the engine version that trained it (empty: before versions were written)
         bool hasSource = false;            // presets: its capture source is on this PC, so it can be retrained
+        juce::String embeddedDrive;
+        juce::String presetKey, section; // file identity and display heading are separate
     };
+    // Unmatched amps: any amp of the list played as it is, with no song to match.  It gets a default cabinet and a level
+    // set from a test signal at once; "train" runs the capture engine's noise training on the DI that is loaded and saves
+    // the result as a preset ("<amp> (trained)").  Both are for the amp list on the Captures tab.
+    void playAmpUnmatched(const juce::File& nam, const juce::String& displayName);       // background; status shows the result
+    void startTrainAmp(const juce::File& nam, const juce::String& displayName);
+    float gainReduction() const { return reduction_.load(); }
+    static std::vector<CaptureEntry> listCabinets();
+    static std::array<float, tubforge::kCabIrLength> makeDefaultCabIr(double sr);
     static juce::File getUserAmpsDirectory();
+    static juce::File getUserCabinetsDirectory();
+    static juce::Array<juce::File> userFiles(bool cabinets);
+    struct ImportResult
+    {
+        juce::File first;
+        int added=0, duplicates=0, skipped=0;
+        juce::String message;
+    };
+    static ImportResult importGear(const juce::Array<juce::File>& files, bool cabinets);
+    static bool includedInMatching(const juce::File&);
+    static bool includeInMatching(const juce::File&,bool);
     static std::vector<CaptureEntry> listAmpCaptures();
-    static std::vector<CaptureEntry> listPresets();         // name + "Stock" or "Yours"
+    static std::vector<CaptureEntry> listPresets(bool details=true);
     static bool checkNamFile(const juce::File& f, juce::String& why);
-    static juce::StringArray listPresetNames();
-    static constexpr const char* kDefaultPresetName = "Killswitch Engage - Atonement (I Am Broken Too)";   // a new TubeForge
+    static juce::File resolvePreset(const juce::String& key);
+    static constexpr const char* kDefaultPresetName = "stock:Killswitch Engage - Atonement (I Am Broken Too)";
     bool loadPresetByName(const juce::String& name);
     juce::String getCurrentPresetName() const;
 

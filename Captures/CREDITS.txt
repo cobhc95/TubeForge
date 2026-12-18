@@ -1,6 +1,6 @@
 TubeForge Captures - stock amp captures
 
-The 41 files in Amps are Neural Amp Modeler (NAM) captures made by members of the NAM community and
+The 58 files in Amps are Neural Amp Modeler (NAM) captures made by members of the NAM community and
 collected in https://github.com/pelennor2170/NAM_models (commit 944ca6718581c60cc5365586d2f378d740e181f3),
 which is licensed under the GNU GPL v3 (see COPYING.txt). They are included unchanged.
 Thank you to everyone who made and shared them.
@@ -47,7 +47,23 @@ KSR Ceres Purple                         Jason Z      Jason Z KSR CERES - purple
 Bugera 6262 Lead M77                     Phillipe P   Phillipe P Bugera6262-Lead-M77-ESR0,020.nam
 Yerasov Meshuggah Boosted                Roman A      Roman A YERASOV_MESHUGGAH_BOOSTED.nam
 Boss HM-2 Swedish Chainsaw               Peter N      Peter N HM-2_SWEDE_Std_ESR-0.0034.nam
+Bugera 333 Lead                          Roman A      Roman A BUGERA_333.nam
+Yerasov Meshuggah                        Roman A      Roman A YERASOV_MESHUGGAH.nam
+EVH 5150 III Blue                        Helga B      Helga B III Blue - NoBoost.nam
+EVH 5150 III Red                         Helga B      Helga B III Red - NoBoostBALLS.nam
+Peavey XXX KT77                          Helga B      Helga B XXX-KT77-NoBoost.nam
+Peavey JSX Ultra                         Helga B      Helga B JSX Ultra - No Boost.nam
+Peavey 5150 II Lead                      Tim R        Tim R 5152 Lead No Boost.nam
+Splawn Pro Mod Gear 1                    Tim R        Tim R Splawn Pro Mod 1st Gear - G12.nam
+Peavey 5150 II Clean                     Tim R        Tim R 5152 Clean ish.nam
+Magnatone Super 59 Bright                Tim R        Tim R Magnatone Super 59 Mkii Ch2 Br.nam
+Ceriatone King Kong 60s                  George B     George B Ceriatone King Kong Channel 1 60s mode.nam
+Marshall JVM Clean                       Phillipe P   Phillipe P JVM-CL-GR-NoDrive-ESR0,005.nam
+Vox AC15 JonAr3                          Phillipe P   Phillipe P VOXAC15-JonAr3.nam
+Driftwood Nightmare Low Gain             Tudor N      Tudor N Driftwood Nightmare Low Gain.nam
+Marshall JVM Crunch                      Phillipe P   Phillipe P JVM-CR-OR-NoDrive-ESR0,017.nam
+Peavey 6534+                             Helga B      Helga B 6534+ No Boost.nam
+Bugera 6262 Lead                         Phillipe P   Phillipe P Bugera6262-Lead-NoDrive-ESR0,009.nam
 
-The stock presets in Presets each contain one of these captures (Peavey 6505+ Red MXR Drive V2 by Helga B;
-KSR Ceres Purple by Jason Z; Driftwood Purple Nightmare TS by Luis R; Mesa Mark IV Lead by Roman A;
-all trained further by the TubeForge engine), so they are under the GPL v3 too.
+The stock presets contain further trained versions of the captures above (GPL v3).
+See namModelName in each preset for the amp, and Cabinets/CREDITS.txt and index.json for measured IRs.

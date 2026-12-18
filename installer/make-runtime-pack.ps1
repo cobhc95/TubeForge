@@ -1,12 +1,10 @@
 ﻿# Builds the engine runtime pack: dist-runtime\TubeForge-Runtime-<n>.zip
 #   python\            Python 3.12 (python-build-standalone) with every package in requirements.txt installed
-#   Models\separator\  the BS-RoFormer guitar separation model (with the files audio-separator reads, so it never downloads)
 #   runtime.json       which runtime this is
-# The setup installs it offline. It changes only when Python, the packages or the separation model change:
+# The setup installs it offline. It changes only when Python or the packages change:
 # then raise the number in runtime-version.txt, run this again and upload the new pack once.
 # Downloads happen here, on the build machine only (Python, and packages pip has not cached yet).
-# usage: powershell -ExecutionPolicy Bypass -File installer\make-runtime-pack.ps1 [-SeparatorDir C:\tmp\audio-separator-models]
-param([string]$SeparatorDir = "C:\tmp\audio-separator-models")
+# usage: powershell -ExecutionPolicy Bypass -File installer\make-runtime-pack.ps1
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
@@ -22,9 +20,6 @@ $out     = Join-Path $root "dist-runtime"
 $pack    = Join-Path $out "TubeForge-Runtime-$runtime.zip"
 function Step($text) { Write-Host ""; Write-Host "== $text" -ForegroundColor Cyan }
 
-foreach ($f in "BS-Roformer-SW.ckpt", "BS-Roformer-SW.yaml", "download_checks.json") {
-    if (-not (Test-Path (Join-Path $SeparatorDir $f))) { throw "Separation model file missing: $SeparatorDir\$f" }
-}
 if (-not (Test-Path $SevenZip)) { throw "7-Zip not found: $SevenZip" }
 
 Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
@@ -53,18 +48,12 @@ if ($LASTEXITCODE -ne 0) { throw "Installing the Python packages failed (pip exi
 if ($LASTEXITCODE -ne 0) { throw "diffq is installed (CC BY-NC 4.0, must not ship)." }
 Get-ChildItem (Join-Path $stage "python") -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force
 
-# 3. Separation model
-$sep = Join-Path $stage "Models\separator"
-New-Item -ItemType Directory -Force $sep | Out-Null
-foreach ($f in "BS-Roformer-SW.ckpt", "BS-Roformer-SW.yaml", "download_checks.json") { Copy-Item (Join-Path $SeparatorDir $f) $sep }
-
 @{ runtime = [int]$runtime; python = "3.12.16"; made = (Get-Date -Format "yyyy-MM-dd") } | ConvertTo-Json | Set-Content (Join-Path $stage "runtime.json") -Encoding ASCII
 
-# 4. Check with the network blocked: the engine imports and the separation model loads
+# 4. Check with the network blocked: the engine imports and the stereo estimator runs
 Step "Checking the runtime offline"
 $env:HTTP_PROXY = "http://127.0.0.1:9"; $env:HTTPS_PROXY = "http://127.0.0.1:9"; $env:NO_PROXY = ""
-$tmp = Join-Path $work "check"; Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue; New-Item -ItemType Directory $tmp | Out-Null
-& $py -c "import sys; sys.path.insert(0, r'$root\Tools'); import tubforge_engine, torch; from audio_separator.separator import Separator; s = Separator(model_file_dir=r'$sep', output_dir=r'$tmp', log_level=30); s.load_model(model_filename='BS-Roformer-SW.ckpt'); print('runtime OK, torch', torch.__version__)"
+& $py -c "import sys; sys.path.insert(0, r'$root\Tools'); import tubforge_engine as t, rig_bank, torch, numpy as np; assert t.stereo_guitar_estimate(np.zeros((4800,2)),48000).shape==(4800,); print('runtime OK, torch', torch.__version__)"
 $code = $LASTEXITCODE
 Remove-Item Env:HTTP_PROXY, Env:HTTPS_PROXY, Env:NO_PROXY -ErrorAction SilentlyContinue
 if ($code -ne 0) { throw "The runtime check failed." }
@@ -74,7 +63,8 @@ Get-ChildItem (Join-Path $stage "python") -Recurse -Directory -Filter "__pycache
 Step "Packing $pack"
 Remove-Item $pack -ErrorAction SilentlyContinue
 Push-Location $stage
-& $SevenZip a -tzip -mx=7 -mmt=on $pack ".\*" | Out-Null
+# Omit optional UVR mixer weights and model fixtures in ONNX test directories.
+& $SevenZip a -tzip -mx=7 -mmt=on $pack ".\*" "-xr!*.ckpt" "-xr!*.onnx" "-xr!*.safetensors" "-xr!*.pb" | Out-Null
 Pop-Location
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path $pack)) { throw "Packing failed." }
 $size = (Get-Item $pack).Length

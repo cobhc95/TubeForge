@@ -91,8 +91,11 @@ inline std::vector<float> convertCabToRate(const float* ir, int n, double fs1, d
 // Fills profile.cabHost with the cabinet for the host's rate (empty when the host runs at the capture's own rate).
 inline void fitCabToRate(AmpCaptureProfile& p, double hostSr)
 {
-    const double own = (p.sampleRate > 8000.0) ? p.sampleRate : 44100.0;
+    const double own = p.cabRate > 8000 ? p.cabRate : (p.sampleRate > 8000.0) ? p.sampleRate : 44100.0;
     p.cabHostSr = hostSr;
+    p.baseHost.clear();
+    if (p.hasBaseCab && std::abs(hostSr-own)>=0.5)
+        p.baseHost=convertCabToRate(p.baseCab.data(), kCabIrLength, own, hostSr);
     if (std::abs(hostSr - own) < 0.5)
         p.cabHost.clear();
     else

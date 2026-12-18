@@ -348,18 +348,25 @@ public:
         diffHp1_ = diffHp2_ = diffLp1_ = diffLp2_ = diffSag_ = 0.0f;
     }
 
+    void setCabinet(const AmpCaptureProfile& profile, bool matched) noexcept
+    {
+        const bool raw = !matched && profile.hasBaseCab;
+        const auto& host = raw ? profile.baseHost : profile.cabHost;
+        cabIr_ = raw ? profile.baseCab : profile.cabIr;
+        cabSr_ = profile.cabRate > 8000 ? profile.cabRate : (profile.sampleRate > 8000.0) ? profile.sampleRate : 44100.0;
+        cabHostLen_ = 0;
+        if (!host.empty() && std::abs(profile.cabHostSr - sr_) < 0.5)
+        {
+            cabHostLen_ = std::min(static_cast<int>(host.size()), kMaxCabRun) & ~31;
+            std::copy(host.begin(), host.begin() + cabHostLen_, cabHostBuf_.begin());
+        }
+        updateCabRev();
+    }
+
     void setProfile(const AmpCaptureProfile& profile) noexcept
     {
         params_ = profile.params;
-        cabIr_ = profile.cabIr;
-        cabSr_ = (profile.sampleRate > 8000.0) ? profile.sampleRate : 44100.0;
-        cabHostLen_ = 0;
-        if (!profile.cabHost.empty() && std::abs(profile.cabHostSr - sr_) < 0.5)
-        {
-            cabHostLen_ = std::min(static_cast<int>(profile.cabHost.size()), kMaxCabRun) & ~31;
-            std::copy(profile.cabHost.begin(), profile.cabHost.begin() + cabHostLen_, cabHostBuf_.begin());
-        }
-        updateCabRev();
+        setCabinet(profile, true);
         useNeuralWaveNet_ = profile.useNeuralWaveNet && profile.wavenet.valid;
         useDiffAmp_ = profile.useDiffAmp && profile.diffAmp.valid;
         useOfficialNam_ = profile.useOfficialNam && profile.officialNam.valid;
@@ -546,6 +553,17 @@ public:
         y = trebleEq_.process(y);
         y = presenceEq_.process(y);
 
+        y = cabinetStage(y);
+        return finishStage(y, dryDi, gateGain);
+    }
+
+    inline float bypassAmp(float x) noexcept
+    {
+        return cabinetStage(delayedDi(x)) * outputLin_;
+    }
+
+    inline float cabinetStage(float y) noexcept
+    {
         // 2048-tap Minimum-Phase FIR Cabinet / Tone-Match Convolver
         if (controls_.cabEnabled)
         {
@@ -588,6 +606,11 @@ public:
             y = acc;
         }
 
+        return y;
+    }
+
+    inline float finishStage(float y, float dryDi, float gateGain) noexcept
+    {
         // Output trim before Stage 3 Neural Perceptual Polish
         y *= params_.outputGain;
 
@@ -601,12 +624,8 @@ public:
         if (controls_.gateDb > -88.0f)
             y *= gateGain;
 
-        // User output knob + gentle safety ceiling
-        y *= outputLin_;
-        if (std::abs(y) > 0.94f)
-            y = 0.94f * std::tanh(y / 0.94f);
-
-        return y;
+        // Preserve float headroom through the cabinet/EQ and into the linked limiter.
+        return y * outputLin_;
     }
 
     inline float processSample(float x) noexcept

@@ -1,8 +1,8 @@
 # Builds the TubeForge setup on a clean Windows machine.
 #   Push a tag v<version> (it must match project VERSION in CMakeLists.txt): the setup is built and published as a
-#   GitHub release, with the tag's commit message as the release notes.
+#   GitHub release, with the matching CHANGELOG.md section as the release notes.
 #   Run it by hand (Actions > Release > Run workflow): the setup is built and kept as a download on the run, no release.
-# The runtime pack (Python, packages, separation model; installer/make-runtime-pack.ps1) is not built here: it lives in
+# The runtime pack (Python and packages; installer/make-runtime-pack.ps1) is not built here: it lives in
 # its own release, runtime-<n>, and only changes when installer/runtime-version.txt does.
 name: Release
 
@@ -82,14 +82,16 @@ jobs:
           } else {
             @("> [!NOTE]", "> Same runtime as the version before (**runtime $n**). If TubeForge is already installed, the setup alone is enough.", '')
           }
-          $body = (git log -1 --format=%B $env:GITHUB_SHA) -split "`n" | Select-Object -Skip 1 |
-                  Where-Object { $_ -notmatch '^Co-Authored-By:' }
+          $versionPattern = [regex]::Escape($v)
+          $entry = [regex]::Match((Get-Content CHANGELOG.md -Raw), "(?ms)^## $versionPattern[ \t]*\r?\n(?<changes>.*?)(?=^## |\z)")
+          $body = $entry.Groups['changes'].Value.Trim()
+          if (-not $body) { throw "Add a ## $v section to CHANGELOG.md before publishing." }
           $notes = $top + @(
             '## Download', '',
             "1. Download **TubeForge-Setup.exe** and **TubeForge-Runtime-$n.zip** from the Assets below. Both land in Downloads: leave them there, and don't unzip the zip.", '',
-            "2. Double-click **TubeForge-Setup.exe**. It installs the TubeForge program (play without a DAW), the TubeForge and TubeForge Gate VST3 plugins, the capture engine and the 41 stock amps; you choose which. Nothing is downloaded while installing.", '',
+            "2. Close your DAW and TubeForge, then run **TubeForge-Setup.exe**. Choose the standalone app, both VST3 plugins or all three. Setup includes the capture engine, amps, cabinet responses and presets. The separate Captures download is optional.", '',
             "Updating, with TubeForge already installed? The setup alone is enough, unless the note at the top says this version needs a new runtime. (TubeForge-$v-Setup.exe is the same file as TubeForge-Setup.exe.)", '',
-            '## What''s new'
+            '## What''s new', ''
           ) + $body
           $notes -join "`n" | Set-Content -Encoding utf8 notes.md
           # the same setup under a name without the version, so .../releases/latest/download/TubeForge-Setup.exe is always the newest
@@ -97,4 +99,4 @@ jobs:
           # the runtime pack too (from its own release), so the newest release holds both files a first install needs
           gh release download "runtime-$n" --pattern "TubeForge-Runtime-$n.zip" --dir dist
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          gh release create $env:GITHUB_REF_NAME dist/TubeForge-Setup.exe "dist/TubeForge-Runtime-$n.zip" "dist/TubeForge-$v-Setup.exe" --title "TubeForge $v" --notes-file notes.md --latest
+          gh release create $env:GITHUB_REF_NAME dist/TubeForge-Setup.exe "dist/TubeForge-Runtime-$n.zip" "dist/TubeForge-$v-Setup.exe" "dist/TubeForge-Captures-$v.zip" --title "TubeForge $v" --notes-file notes.md --latest

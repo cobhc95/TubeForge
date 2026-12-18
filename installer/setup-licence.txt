@@ -13,14 +13,13 @@ What this setup installs, and under which licence:
   Amp and brand names are trademarks of their owners, used only to describe what
   each capture was made from; TubeForge is not affiliated with or endorsed by them.
 
-- The 41 stock amp captures and the stock presets (TubeForge Engine\Captures): Neural Amp Modeler captures made by
+- The 58 stock captures and the stock presets (TubeForge Engine\Captures): Neural Amp Modeler captures made by
   members of the NAM community, collected in https://github.com/pelennor2170/NAM_models, under the GNU GPL v3.
   The full licence text is in Captures\COPYING.txt and who made each capture is in Captures\CREDITS.txt.
 
 - The engine runtime (TubeForge-Runtime zip): Python 3.12 (PSF licence), the Python packages the engine uses (each
-  under its own licence, kept in its *.dist-info folder; among them PyTorch, BSD-3-Clause, and audio-separator, MIT)
-  and the BS-RoFormer-SW guitar separation model (published by its author for free
-  download; no licence is stated).
+  under its own licence, kept in its *.dist-info folder; among them PyTorch, BSD-3-Clause, and audio-separator, MIT).
+  Guitar estimation runs locally. No external separator weights are bundled.
 
 - The reverb's four rooms (built into the TubeForge plugin): impulse responses recorded in real spaces, under the
   Creative Commons Attribution 4.0 licence (https://creativecommons.org/licenses/by/4.0/), modified for TubeForge
@@ -31,7 +30,7 @@ What this setup installs, and under which licence:
       S. V. Amengual Gari, B. Sahin, D. Eddy, M. Kob (2020), https://doi.org/10.5281/zenodo.4116247
   Details: Resources/reverb/CREDITS.md in the source code.
 
-No cabinet IRs are shipped: the cabinet of every capture is computed from the recording itself.
+The 60 measured IRs cover 19 source groups, including multiple takes and microphone positions. Physical cabinet identity is incomplete for some groups. See Captures/Cabinets/CREDITS.txt and index.json for CC0, CC BY 4.0 and public domain sources, credits and modifications.
 
 Only capture songs you have the right to use.
 

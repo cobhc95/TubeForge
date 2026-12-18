@@ -10,6 +10,7 @@
 #include "ProgramBar.h"
 #include "reverb/ReverbPanel.h"
 #include "TubeLook.h"
+#include "RigCard.h"
 
 // The v1.2 window (drop zones, match graph with Match %, active-rig line, knobs) plus the v1.3 additions:
 // play buttons for the DI and the song, a button that removes the DI, and the song strip with one selected part.
@@ -93,12 +94,13 @@ private:
     double grabSec_ = 0.0, grabStart_ = 0.0, grabEnd_ = 0.0;
 };
 
-class TubForgeMainView : public juce::Component,
+class TubForgeMainView : public juce::Component, public juce::FileDragAndDropTarget,
                                      private juce::Timer
 {
 public:
     explicit TubForgeMainView(TubForgeAudioProcessor&);
     ~TubForgeMainView() override;
+    bool keyPressed(const juce::KeyPress&) override;
 
     void paint(juce::Graphics&) override;
     void resized() override;
@@ -124,6 +126,7 @@ private:
     juce::TextButton recordDiBtn_ { "REC DI" };
     juce::TextButton clearDiBtn_ { juce::String::fromUTF8("\xc3\x97") };   // remove the DI
     juce::TextButton browseTargetBtn_ { "Browse song" };
+    juce::TextButton pasteSong_ { "Paste" };
     juce::ComboBox targetModeBox_;                  // what the song is: auto detect, full mix, isolated amp track
     juce::ComboBox engineModeBox_;                  // Pro NAM + RoFormer, or the fast built-in matcher
     juce::ComboBox presetBox_;
@@ -133,14 +136,45 @@ private:
     juce::TextButton captureBtn_ { "CAPTURE TONE" };
     juce::TextButton savePresetBtn_ { "Save" };
     juce::TextButton loadPresetBtn_ { "Load" };
-    juce::TextButton loadCabBtn_ { "Load cab IR" };
+    juce::TextButton importGear_, openGear_{"Open folder"}, syncGear_{"Refresh"};
+    juce::ComboBox origin_, folder_;
+    juce::TextEditor gearSearch_;
+    juce::Label emptyGear_;
+    std::array<juce::ToggleButton,4> matchGear_;
+    juce::String gearNotice_, gearStamp_;
+    int noticeTicks_=0;
+    bool isInterestedInFileDrag(const juce::StringArray&) override;
+    void filesDropped(const juce::StringArray&,int,int) override;
+    void addGear(const juce::Array<juce::File>&,bool);
+    void updateGear(bool reset);
+    void filterGear();
+    juce::String gearStamp() const;
     juce::ToggleButton cabToggle_ { "Cab IR" };
+    juce::ToggleButton limiterToggle_ { "Limiter" };
     tubforge::PresetRow settingsRow_ { processor_.apvts, tubforge::presetstore::settingsIds(), "Settings", "Settings", true };   // the knobs, for every project
 
     SpectrumDisplayComponent spectrumDisplay_;
 
-    // RIG / GATE tabs: the Gate tab shows the Smart Gate panel in place of everything under the header
-    juce::TextButton rigTab_ { "RIG" }, gateTab_ { "GATE" }, reverbTab_ { "REVERB" }, capturesTab_ { "CAPTURES" };
+    std::array<RigCard,7> blocks_;
+    std::array<RigCard,4> models_;
+    std::array<juce::Slider,15> fxKnobs_;
+    std::array<juce::Label,15> fxLabels_;
+    std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>,15> fxAtt_;
+    std::vector<TubForgeAudioProcessor::CaptureEntry> amps_, cabinets_, visibleGear_;
+    juce::TextButton match_{"Match song"}, library_{"Library"}, prev_{"<"}, next_{">"}, add_{"+"};
+    juce::TextButton swap_{"Move before reverb"}, remove_{"Remove"}, train_{"Train on my noise"};
+    juce::Label section_, pageLabel_;
+    int block_=RigCard::Amp, page_=0, lastDrive_=2;
+    bool matching_=false, libraryOpen_=false, hasLimit_=false, before_=false;
+    juce::String ampName_, cabName_, embeddedDrive_;
+    juce::TextButton rematch_{"Rematch from source"};
+    juce::Label driveNote_;
+    bool trained_=false;
+    void selectBlock(int);
+    void refreshRig();
+    void chooseModel(int);
+    void setParam(const juce::String&,float);
+    float value(const juce::String& id) const { return processor_.apvts.getRawParameterValue(id)->load(); }
     ProgramBar programBar_ { processor_ };          // the whole program, in the header's second row
     tubforge::reverb::ReverbPanel reverbPanel_ { processor_.apvts, [this] { return processor_.getReverbDisplay(); },
                                                  [this] { return processor_.isReverbReady(); } };
@@ -157,14 +191,42 @@ private:
     tubforge::updates::Fetch updateFetch_;
     bool updateFetchWasRunning_ = true;
     void refreshUpdatesButton();
-    juce::TooltipWindow tooltipWindow_ { this, 700 };
+    struct IdleTips final : juce::TooltipWindow
+    {
+        explicit IdleTips(juce::Component* owner) : TooltipWindow(owner, 0), root(*owner)
+        { root.addMouseListener(this,true); }
+        ~IdleTips() override { root.removeMouseListener(this); }
+        void mouseMove(const juce::MouseEvent&) override { restart(); }
+        void mouseEnter(const juce::MouseEvent& e) override { restart(); refreshHover(e); }
+        void mouseExit(const juce::MouseEvent& e) override { restart(); refreshHover(e); }
+        static void refreshHover(const juce::MouseEvent& e)
+        {
+            for (auto* c=e.eventComponent;c;c=c->getParentComponent())
+                if(dynamic_cast<juce::ComboBox*>(c) || dynamic_cast<juce::Slider*>(c))
+                {
+                    c->repaint();
+                    break;
+                }
+        }
+        void mouseDown(const juce::MouseEvent&) override { restart(); }
+        void mouseDrag(const juce::MouseEvent&) override { restart(); }
+        void restart() { moved=juce::Time::getMillisecondCounter(); hideTip(); }
+        juce::String getTipFor(juce::Component& c) override
+        {
+            if(juce::Time::getMillisecondCounter()-moved<2000) return {};
+            return TooltipWindow::getTipFor(c);
+        }
+        juce::Component& root;
+        juce::uint32 moved=juce::Time::getMillisecondCounter();
+    };
+    IdleTips tooltipWindow_ { this };
 
     juce::Slider inputKnob_, gateKnob_, gainKnob_, tightKnob_, bassKnob_, midKnob_, trebleKnob_, presenceKnob_, outputKnob_;
     juce::Label inputLbl_, gateLbl_, gainLbl_, tightLbl_, bassLbl_, midLbl_, trebleLbl_, presenceLbl_, outputLbl_;
 
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>
         inputAtt_, gateAtt_, gainAtt_, tightAtt_, bassAtt_, midAtt_, trebleAtt_, presenceAtt_, outputAtt_;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> cabAtt_;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> cabAtt_, limiterAtt_;
 
     std::unique_ptr<juce::FileChooser> fileChooser_;
 

@@ -336,7 +336,7 @@ def run_nam_audio(nam_path: str, x_audio: np.ndarray, sr: int, input_gain_db: fl
 # ==============================================================================
 # 2. Universal Audio Loader & BS-Roformer-SW Guitar Isolation (with caching)
 # ==============================================================================
-ENGINE_VERSION = "0.1.11"
+ENGINE_VERSION = "0.2.0-modular"
 
 
 def save_capture_source(path, di, song, stem, sr, meta):
@@ -388,11 +388,42 @@ def load_any_audio(path: str):
         return data, int(sr)
 
 
+def stereo_guitar_estimate(audio, sr):
+    """Attenuate centred sources and short transients, preserving the panned guitar's phase."""
+    from scipy.ndimage import median_filter, uniform_filter
+    from scipy.signal import stft, istft
+    left = audio if audio.ndim == 1 else audio[:, 0]
+    right = audio[:, 1] if audio.ndim == 2 and audio.shape[1] > 1 else left
+    window = min(2048, len(left))
+    if window < 32:
+        return left.copy()
+    params = dict(fs=sr, nperseg=window, noverlap=window*3//4)
+    f, _, a = stft(left, **params)
+    _, _, b = stft(right, **params)
+    mid = abs(a+b)**2
+    side = abs(a-b)**2
+    # With mono audio there is no spatial evidence. Leave centred instruments alone.
+    if side.sum() > .015 * mid.sum():
+        width = uniform_filter(side/(side+mid+1.e-15), size=(3,3))
+        spatial = .09 + .91*np.clip((width-.02)/.43, 0, 1)
+    else:
+        spatial = 1.
+    # Keep the stronger channel in each bin, avoiding phase cancellation.
+    x = np.where(abs(a)>=abs(b), a, b)
+    mag = abs(x)
+    held = median_filter(mag, size=(1,11))
+    burst = median_filter(mag, size=(13,1))
+    tone = .22 + .78*held**2/(held**2+burst**2+1.e-15)
+    band = 1/np.sqrt((1+(68/np.maximum(1,f))**6)*(1+(f/9000)**6))
+    _, estimate = istft(x*spatial*tone*band[:,None], **params)
+    return estimate[:len(left)].astype(np.float32)
+
+
 def separate_guitar_bs_roformer(song_path: str, song_audio: np.ndarray, sr: int,
                                 max_seconds: float, cache_dir: str, explicit_cache: str = None, crop_start: int = 0):
     """song_audio is the selected part of the song; crop_start is where it starts in the file (samples at `sr`)."""
     if explicit_cache and os.path.exists(explicit_cache):
-        emit_progress(32, "Loaded cached BS-Roformer-SW guitar stem!")
+        emit_progress(32, "Loaded saved guitar reference")
         data, sr_o = sf.read(explicit_cache, dtype="float32")
         return data, int(sr_o), explicit_cache
 
@@ -409,6 +440,20 @@ def separate_guitar_bs_roformer(song_path: str, song_audio: np.ndarray, sr: int,
         data, sr_o = sf.read(cache_wav, dtype="float32")
         return data, int(sr_o), cache_wav
 
+    # Runtime 3 ships no separator weights. Only use a complete local model.
+    model_dir = os.environ.get("TUBEFORGE_SEPARATOR_DIR") or os.path.join(
+        os.path.dirname(os.path.abspath(cache_dir)), "separator")
+    if not all(os.path.isfile(os.path.join(model_dir, file)) for file in
+               ("BS-Roformer-SW.ckpt", "BS-Roformer-SW.yaml", "download_checks.json")):
+        emit_progress(12, "Estimating guitar from stereo position and sustained notes...")
+        cache_wav = explicit_cache or os.path.join(cache_dir, f"stereo_v1_guitar_{h}.wav")
+        if os.path.isfile(cache_wav):
+            data, rate = sf.read(cache_wav, dtype="float32")
+            return data, rate, cache_wav
+        data = stereo_guitar_estimate(song_audio[:n], sr)
+        sf.write(cache_wav, data, sr, subtype="FLOAT")
+        return data, sr, cache_wav
+
     tmp_dir = os.path.join(cache_dir, f"_tmp_{h}")
     os.makedirs(tmp_dir, exist_ok=True)
     tmp_in = os.path.join(tmp_dir, "song_slice.wav")
@@ -418,10 +463,7 @@ def separate_guitar_bs_roformer(song_path: str, song_audio: np.ndarray, sr: int,
     t0 = time.time()
 
     from audio_separator.separator import Separator
-    # an install made by the setup / portable download keeps the separation model in Models/separator
-    model_dir = os.path.join(os.path.dirname(os.path.abspath(cache_dir)), "separator")
-    extra = {"model_file_dir": model_dir} if os.path.isdir(model_dir) else {}
-    sep = Separator(output_dir=tmp_dir, output_format="WAV", use_autocast=False, **extra)
+    sep = Separator(output_dir=tmp_dir, output_format="WAV", use_autocast=False, model_file_dir=model_dir)
     sep.load_model(model_filename="BS-Roformer-SW.ckpt")
     out_files = sep.separate(tmp_in)
 
@@ -613,10 +655,14 @@ CAB_LOW_HZ = (300.0, 600.0)
 AIR_PULL_MAX_DB = 4.0
 
 
+RIG_BANK = None
+
 def solve_cab_ir(pred_audio: np.ndarray, pred_act: np.ndarray, tgt_act_local: np.ndarray, sr: int,
                  final: bool = False, ir_len: int = 2048, fft_size: int = 8192):
     """Tone-match Cab IR.  With the trust mask on, the stem is only matched up to observable_hz; above it the
     correction follows a rule that never looks at the stem (see trust_mask.top_end_rule)."""
+    if RIG_BANK is not None:
+        return RIG_BANK.choose(pred_act, tgt_act_local, final)
     tt = TRUST["tt"]
     if TRUST["mode"] == "off" or tt is None or (TRUST["mode"] == "adapt" and not final):
         # "adapt" only changes the FINAL Cab IR (above 6.5 kHz); amp / gain / pre-EQ selection stays the base engine's
@@ -773,7 +819,7 @@ def sel_loss(wet: np.ndarray, fp: dict, tgt_fp: dict, eq_dev: float, sr: int) ->
         t = {"mel": r["mel"], "dyn": r["dyn"], "clar": (float(np.mean(np.abs(tex))) if len(tex) else 0.0), "spec": 0.5 * r["ltas"]}
         SEL["terms"] = t
         d = sum(v for k, v in t.items() if k in SEL_TERMS)
-        return float(d) if np.isfinite(d) else 1e3
+        return float(d + (.12 * eq_dev if RIG_BANK else 0)) if np.isfinite(d) else 1e3
     except Exception:
         return 1e3
 
@@ -1322,14 +1368,17 @@ def load_v6_amp_bank(root_dir: str):
     pack_cfg = os.path.join(root_dir, "Captures", "captures.json")
     cfg_path = os.path.join(root_dir, "Models", "bank_config.json")
     amps = []
+    library = next((os.path.dirname(d) for d in USER_AMP_DIRS
+                    if os.path.isfile(os.path.join(os.path.dirname(os.path.dirname(d)), "Settings", "Library.json"))), None)
+    stock = os.path.join(library,"Stock") if library else os.path.join(root_dir,"Captures","Amps")
     shared = shared_root(root_dir)
     if os.path.exists(pack_cfg):
         with open(pack_cfg, "r", encoding="utf-8") as f:
             pack = json.load(f)
         for a in pack.get("amps", []):
-            p = os.path.join(root_dir, "Captures", "Amps", a["file"])
+            p = os.path.join(stock, a["file"])
             if os.path.exists(p):
-                amps.append({"name": a["name"], "path": p, "category": a.get("category", "metal")})
+                amps.append({"name": a["name"], "path": p, "category": a.get("category", "metal"), "frontEnd": a.get("frontEnd")})
     elif os.path.exists(cfg_path):
         with open(cfg_path, "r", encoding="utf-8") as f:
             cfg = json.load(f)
@@ -1338,18 +1387,23 @@ def load_v6_amp_bank(root_dir: str):
             if not os.path.exists(p) and shared and not os.path.isabs(a["path"]):
                 p = os.path.join(shared, a["path"])
             if os.path.exists(p):
-                amps.append({"name": a["name"], "path": p, "category": a.get("category", "metal")})
+                amps.append({"name": a["name"], "path": p, "category": a.get("category", "metal"), "frontEnd": a.get("frontEnd")})
     if VARIANT["bank"] == "all":
         have = {os.path.basename(a["path"]).lower() for a in amps}
-        for d in (os.path.join(root_dir, "Models", "NAM_models"), os.path.join(root_dir, "Captures", "Amps")):
+        for d in (os.path.join(root_dir, "Models", "NAM_models"), stock):
             for p in sorted(glob.glob(os.path.join(d, "*.nam"))):
                 if os.path.basename(p).lower() in have or not nam_is_wavenet(p):
                     continue
                 have.add(os.path.basename(p).lower())
                 amps.append({"name": os.path.splitext(os.path.basename(p))[0][:48], "path": p, "category": "extra"})
+    if __package__:
+        from .rig_bank import matching_files
+    else:
+        from rig_bank import matching_files
     seen = set()
-    for d in [os.path.join(root_dir, "Models", "User_NAMs")] + USER_AMP_DIRS:
-        for p in sorted(glob.glob(os.path.join(d, "*.nam"))):
+    for d in ([] if library else [os.path.join(root_dir, "Models", "User_NAMs")]) + USER_AMP_DIRS:
+        for path, name in matching_files(d, ".nam"):
+            p = str(path)
             key = os.path.normcase(os.path.abspath(p))
             if key in seen:
                 continue
@@ -1357,8 +1411,151 @@ def load_v6_amp_bank(root_dir: str):
             if not nam_is_wavenet(p):
                 print("Skipping " + os.path.basename(p) + ": not a WaveNet .nam model", flush=True)
                 continue
-            amps.append({"name": "User: " + os.path.splitext(os.path.basename(p))[0], "path": p, "category": "user"})
+            amps.append({"name": name, "path": p, "category": "user"})
     return amps
+
+
+def run_clean_amp(win_amp, win_in_db, win_hpf_hz, win_mid_db, win_att_b, win_sus_t, win_kw, di, di_gated, sr, tgt_act, root_dir,
+                  drive_restore, p_lo=91, p_hi=91, prov_ir_fn=None):
+    """CLEAN AMP: teaches the chosen amp network to ignore noise on the player's DI (Tools/amp_clean.py).
+    Returns (win_amp, win_in_db, clean_info); win_kw is updated in place when the drive is restored.
+    prov_ir_fn(pre_raw) gives the cab the training listens through (default: matched to the record)."""
+    clean_info = None
+    try:
+        import amp_clean as acl
+    except Exception as e:                                # an engine folder without the training files: capture as before
+        print(f"[Clean amp] not available ({e}); the amp is used as it is", flush=True)
+        return win_amp, win_in_db, clean_info
+    if VARIANT["clean_amp"] <= 0:
+        return win_amp, win_in_db, clean_info
+    emit_progress(p_lo, f"Teaching {win_amp['name']} to ignore noise on your DI...")
+    with open(win_amp["path"], "r", encoding="utf-8") as f_nam:
+        nj = json.load(f_nam)
+    pre_raw = run_nam_audio(win_amp["path"], di_gated, sr, **win_kw)
+    prov_ir = prov_ir_fn(pre_raw) if prov_ir_fn else solve_cab_ir(pre_raw, extract_active(pre_raw, sr, -42.0), tgt_act, sr)[0]
+    ft_dir = os.path.join(root_dir, "Models", ".finetuned"); os.makedirs(ft_dir, exist_ok=True)
+    tag = hashlib.sha256((win_amp["path"] + "clean" + str(time.time())).encode()).hexdigest()[:12]
+    n_rounds = len(CLEAN_ROUNDS); per = max(200, int(VARIANT["clean_amp"]) // n_rounds)
+    cur, best, kept, t_c = None, None, 0, time.time()
+    for r, w in enumerate(CLEAN_ROUNDS, 1):
+        emit_progress(p_lo + int((p_hi - p_lo) * (r - 1) / n_rounds), f"Teaching {win_amp['name']} to ignore noise: round {r} of {n_rounds}"
+                      + (f" (noise under the notes {best[1]['hashAfterDb'] - best[1]['hashBeforeDb']:+.0f} dB so far)" if best else "") + "...")
+        try:
+            nj2, info = acl.clean_amp(nj, di, sr, win_in_db, win_hpf_hz, win_mid_db, win_att_b, win_sus_t, prov_ir, steps=per,
+                                      sens_w=w * VARIANT["clean_amp_w"], init_json=cur, seed=r,
+                                      chord_w=VARIANT.get("clean_chord_w", .03),
+                                      gate_w=VARIANT.get("clean_idle_w", 3.),
+                                      max_seconds=VARIANT["clean_amp_s"] / n_rounds,
+                                      log=lambda m: print(m, flush=True), device=nam_device())
+        except Exception as e:
+            print(f"[Clean amp] round {r} failed: {e}", flush=True)
+            break
+        if info.get("skipped"):
+            break
+        c_path = os.path.join(ft_dir, f"{tag}_r{r}.nam")
+        with open(c_path, "w", encoding="utf-8") as f_c:
+            json.dump(nj2, f_c)
+        chk = acl.check(win_amp["path"], c_path, di, sr, prov_ir, win_kw)
+        same_amp = (chk["toneErrorDb"] < CLEAN_LIMITS["error"] and chk["toneShiftDb"] < CLEAN_LIMITS["shift"]
+                    and chk["dyingShiftDb"] < CLEAN_LIMITS["dying_shift"] and abs(chk["dyingLevelDb"]) < CLEAN_LIMITS["dying_level"]
+                    and abs(chk["softLevelDb"]) < CLEAN_LIMITS["soft_level"] and chk["softShiftDb"] < CLEAN_LIMITS["soft_shift"]
+                    and chk["thdBeforeDb"] - chk["thdAfterDb"] < CLEAN_LIMITS["thd_drop"])
+        # one figure for "cleaner": noise under loud notes, dying notes and sustained chords, and the output on noise alone
+        chk["cleanerDb"] = float(np.mean([chk["hashBeforeDb"] - chk["hashAfterDb"], chk["hashDyingBeforeDb"] - chk["hashDyingAfterDb"],
+                                          chk["hashSustainBeforeDb"] - chk["hashSustainAfterDb"],
+                                          min(30.0, chk["gapLoudNoiseBeforeDb"] - chk["gapLoudNoiseAfterDb"]),
+                                          2.0 * (chk["chordClarityAfterDb"] - chk["chordClarityBeforeDb"])]))
+        better = chk["cleanerDb"] > (best[1]["cleanerDb"] + 0.7 if best else 2.0)
+        print(f"[Clean amp] round {r}: noise under loud notes {chk['hashBeforeDb']:+.1f} -> {chk['hashAfterDb']:+.1f} dB, "
+              f"dying notes {chk['hashDyingBeforeDb']:+.1f} -> {chk['hashDyingAfterDb']:+.1f}, sustained chords "
+              f"{chk['hashSustainBeforeDb']:+.1f} -> {chk['hashSustainAfterDb']:+.1f}; output on hiss alone "
+              f"{chk['gapNoiseBeforeDb']:+.1f} -> {chk['gapNoiseAfterDb']:+.1f} dB (hiss 20 dB louder: {chk['gapLoudNoiseBeforeDb']:+.1f} -> "
+              f"{chk['gapLoudNoiseAfterDb']:+.1f}) | same amp? difference {chk['toneErrorDb']:.1f} dB, tone shift loud {chk['toneShiftDb']:.2f} / "
+              f"dying {chk['dyingShiftDb']:.2f} / soft playing {chk['softShiftDb']:.2f} dB rms, level of dying notes {chk['dyingLevelDb']:+.1f} / "
+              f"soft playing {chk['softLevelDb']:+.1f} dB; chord clarity {chk['chordClarityBeforeDb']:.1f} -> {chk['chordClarityAfterDb']:.1f} dB, "
+              f"single-note THD {chk['thdBeforeDb']:.1f} -> {chk['thdAfterDb']:.1f} dB -> "
+              f"{'kept' if same_amp and better else ('no longer the same amp: stop' if not same_amp else 'no further gain: stop')}", flush=True)
+        if not (same_amp and better):
+            os.remove(c_path)
+            break
+        if best:
+            os.remove(best[0])
+        best, cur, kept = (c_path, chk), nj2, kept + 1
+    if best:
+        clean_info = dict(best[1], kept=True, rounds=kept, seconds=time.time() - t_c,
+                          chordWeight=VARIANT.get("clean_chord_w", .03),
+                          idleWeight=VARIANT.get("clean_idle_w", 3.), noiseWeight=VARIANT["clean_amp_w"])
+        win_amp = dict(win_amp, path=best[0])
+        if drive_restore != 0.0:
+            # The training makes the amp respond less to what is small (noise) and trades a little distortion for
+            # chord clarity; played, that reads as slightly under-driven.  A fixed amount of input gain gives the
+            # drive back (by ear, 2026-12-02: +3 dB; +6 and +10 were not preferred).  A sine's THD cannot set this:
+            # it does not rise with drive on a saturated amp.  The cab is solved after this, so the tone is matched.
+            win_in_db += float(drive_restore); win_kw["input_gain_db"] = win_in_db
+            clean_info["driveRestoreDb"] = float(drive_restore)
+            print(f"[Clean amp] drive restored: {drive_restore:+.1f} dB into the trained amp", flush=True)
+        print(f"[Clean amp] done in {time.time() - t_c:.0f} s: noise under loud notes {best[1]['hashBeforeDb']:+.1f} -> "
+              f"{best[1]['hashAfterDb']:+.1f} dB, under dying notes {best[1]['hashDyingBeforeDb']:+.1f} -> {best[1]['hashDyingAfterDb']:+.1f} dB", flush=True)
+    else:
+        clean_info = {"kept": False}
+        print("[Clean amp] no round passed the check: the original amp is used", flush=True)
+    return win_amp, win_in_db, clean_info
+
+
+def train_amp_main(args, root_dir):
+    """UNMATCHED AMP, TRAINED ON YOUR NOISE: one amp capture (--train-amp), no song, no tone match.  The amp is taught to
+    ignore the noise on this player's DI (the same training a capture runs), then saved as a preset with the default cab
+    (--cab-ir, a raw float32 file at --cab-ir-rate) and the input gain the plugin played it at (--input-gain-db)."""
+    emit_progress(4, "Loading your DI...")
+    di_raw, sr = load_any_audio(args.di_wav)
+    n = min(len(di_raw), int(args.seconds * sr))
+    di = di_raw[:n, 0] if (di_raw.ndim == 2 and np.mean(di_raw[:n, 0] ** 2) >= np.mean(di_raw[:n, 1] ** 2)) else (di_raw[:n, 1] if di_raw.ndim == 2 else di_raw[:n])
+    di = np.asarray(di, dtype=np.float32)
+    cab = np.fromfile(args.cab_ir, dtype=np.float32).astype(np.float64)
+    if int(args.cab_ir_rate) != int(sr):
+        g = math.gcd(int(args.cab_ir_rate), int(sr))
+        cab = resample_poly(cab, int(sr) // g, int(args.cab_ir_rate) // g)
+    cab = np.pad(cab, (0, max(0, 2048 - len(cab))))[:2048].astype(np.float32)
+    di_gated = apply_fast_gate(di, sr, thresh_db=adaptive_gate_db(di, sr) if args.gate_db == -52.0 else args.gate_db) if args.gate_db > -150.0 else di
+    name = os.path.splitext(os.path.basename(args.train_amp))[0]
+    win_amp = {"name": args.amp_name or name, "path": args.train_amp}
+    win_in_db = float(args.input_gain_db)
+    # A DI-only training pass must hear the same front end as the selected rig.
+    front = args.amp_front or (0., 0., 0., 0.)
+    hp, mid, attack, sustain = front
+    win_kw = dict(input_gain_db=win_in_db, pre_hpf_hz=hp, pre_mid_db=mid, pre_mid_hz=1100.,
+                  pre_attack_boost=attack, pre_sustain_tight=sustain)
+    print(f">>> TRAINING UNMATCHED AMP: {win_amp['name']} (in={win_in_db:+.1f} dB)", flush=True)
+    win_amp, win_in_db, clean_info = run_clean_amp(win_amp, win_in_db, hp, mid, attack, sustain, win_kw, di, di_gated, sr, None, root_dir,
+                                                   args.drive_restore, p_lo=8, p_hi=92, prov_ir_fn=lambda pre_raw: cab)
+    emit_progress(94, "Measuring the level...")
+    raw = run_nam_audio(win_amp["path"], di_gated, sr, **win_kw)
+    wet = fftconvolve(raw, cab, mode="full")[:len(di)].astype(np.float32)
+    rms = float(np.sqrt(np.mean(extract_active(wet, sr, -42.0) ** 2))) + 1e-8
+    out_gain = float(np.clip(args.target_rms / rms, 0.05, 8.0))
+    gate_range = 0.0
+    try:
+        tail = chord_tail_db(di, run_nam_audio(win_amp["path"], di, sr, **win_kw), sr)
+        if tail is not None:
+            gate_range = float(np.clip(24.0 + 30.0 * (-2.0 - tail) / 14.0, 24.0, 54.0))
+    except Exception as e:
+        print(f"[Gate] range not set: {e}", flush=True)
+    with open(win_amp["path"], "r", encoding="utf-8") as f_nam:
+        nam_data = json.load(f_nam)
+    preset = {
+        "name": f"{win_amp['name']} | Default cab" + (" | trained on your noise" if clean_info and clean_info.get("kept") else ""),
+        "sampleRate": float(sr), "valid": True, "unmatched": True, "engineVersion": ENGINE_VERSION,
+        "useNeuralWaveNet": False, "useDiffAmp": False, "useOfficialNam": True, "usePerceptualPolish": False, "polishMode": "off",
+        "namInputGainDb": float(win_in_db), "namPreHpfHz": 0.0, "namPreMidDb": 0.0, "namPreMidHz": 1100.0,
+        "namPreAttackBoost": 0.0, "namPreSustainTight": 0.0, "namModelName": win_amp["name"], "cabModelName": "Default cab",
+        "cleanAmp": clean_info, "smartGateRangeDb": gate_range, "namModel": nam_data,
+        "drive": 24.0, "preHpfHz": 35.0, "preMidDb": 0.0, "preMidHz": 850.0, "interHpfHz": 100.0, "asymmetry": 0.15, "clipHardness": 1.6,
+        "sag": 0.0, "interStageLpfHz": 8000.0, "outputGain": out_gain, "cabIr": cab.tolist(),
+    }
+    os.makedirs(os.path.dirname(os.path.abspath(args.preset)), exist_ok=True)
+    with open(args.preset, "w", encoding="utf-8") as f_out:
+        json.dump(preset, f_out)
+    emit_progress(100, f"Trained {win_amp['name']}" + (" on your noise" if clean_info and clean_info.get("kept") else ": the original amp is kept (the training did not pass its checks)"))
 
 
 def main():
@@ -1368,14 +1565,24 @@ def main():
     parser.add_argument("--save-source", default=None, help="Also write the capture's source (the DI, the part of the song and its separated guitar) to this .tubsource file, so the capture can be retrained later")
     parser.add_argument("--source-name", default=None, help="Name of the capture's source file, written into the preset (captureSource)")
     parser.add_argument("--preset", required=True)
+    parser.add_argument("--train-amp", default=None, help="UNMATCHED: train this one .nam amp on the DI's noise (no song); needs --cab-ir")
+    parser.add_argument("--amp-front", type=float, nargs=4, help="DI-only HPF, mid boost, attack, sustain")
+    parser.add_argument("--amp-name", default=None, help="Unmatched: the amp's name for the preset")
+    parser.add_argument("--cab-ir", default=None, help="Unmatched: the default cab, a raw float32 file")
+    parser.add_argument("--cab-ir-rate", type=float, default=48000.0, help="Unmatched: sample rate of --cab-ir")
+    parser.add_argument("--input-gain-db", type=float, default=0.0, help="Unmatched: the input gain the amp is played at")
+    parser.add_argument("--target-rms", type=float, default=0.1, help="Unmatched: level of the played notes (rms)")
     parser.add_argument("--out-wav", default=None)
     parser.add_argument("--mode", choices=["auto", "mix", "isolated"], default="auto")
     parser.add_argument("--root", default=None)
+    parser.add_argument("--user-cabs", help="Root of the personal WAV impulse library")
     parser.add_argument("--user-amps", action="append", default=[], help="A folder of your own .nam amp captures (may repeat)")
     parser.add_argument("--bank", choices=["core", "all"], default="core", help="all = also every other open-source NAM capture")
     parser.add_argument("--fizz-aware", type=float, default=0.0, help="Weight of the fizz detector in amp/drive selection (0 = off)")
     parser.add_argument("--finetune", type=int, default=0, help="Fine-tune steps of the chosen amp network toward the record (0 = off)")
-    parser.add_argument("--real-cab", action="store_true", help="Rebuild the cab on the closest real public-domain cab IR")
+    parser.add_argument("--match-amp", help="Restrict a song rematch to a named amp-only capture")
+    parser.add_argument("--match-drive", type=int, choices=range(1,5), help="Fit a particular pedal instead of auto/bypass")
+    parser.add_argument("--real-cab", action=argparse.BooleanOptionalAction, default=True, help="Search the licensed cabinet bank with each amp")
     parser.add_argument("--ft-texture", type=float, default=1.2, help="Weight of the fizz term in the fine-tune loss (0 = sound only)")
     parser.add_argument("--ft-reg", type=float, default=1.0, help="Fine-tune: pull back toward the original weights")
     parser.add_argument("--ft-lr", type=float, default=3e-4, help="Fine-tune: learning rate")
@@ -1385,6 +1592,8 @@ def main():
     parser.add_argument("--clean-amp", type=int, default=1500, help="Training steps (over 3 rounds) that teach the chosen amp to ignore noise on its input and to stay silent when nothing is played (0 = off)")
     parser.add_argument("--clean-amp-seconds", type=float, default=300.0, help="Clean amp: time budget for the training (a PC without a usable GPU stops each round early)")
     parser.add_argument("--clean-amp-weight", type=float, default=100.0, help="Clean amp: weight of the noise term against staying the same amp")
+    parser.add_argument("--clean-chord-weight", type=float, default=.03, help="Weight of harmonic separation during noise training")
+    parser.add_argument("--clean-idle-weight", type=float, default=3., help="Weight of pure noise rejection during noise training")
     parser.add_argument("--stem-cache", default=None)
     parser.add_argument("--seconds", type=float, default=45.0)
     parser.add_argument("--target-start", type=float, default=None, help="Use the song only from here (seconds)")
@@ -1433,6 +1642,9 @@ def main():
     parser.add_argument("--top-end", choices=["base", "d1", "d2", "d2p"], default="d2p",
                         help="Rule above observable_hz when the trust mask is on")
     args = parser.parse_args()
+    if any(not math.isfinite(w) or w < 0 for w in (args.clean_amp_weight, args.clean_chord_weight, args.clean_idle_weight)):
+        parser.error("Noise training weights must be finite and non-negative")
+    VARIANT.update(clean_chord_w=args.clean_chord_weight, clean_idle_w=args.clean_idle_weight)
     USER_AMP_DIRS.extend(d for d in args.user_amps if os.path.isdir(d))
     VARIANT.update({"bank": args.bank, "fizz_w": float(args.fizz_aware), "finetune": int(args.finetune),
                     "real_cab": bool(args.real_cab), "fizz_retry": bool(args.fizz_retry), "ft_tex": float(args.ft_texture),
@@ -1442,6 +1654,11 @@ def main():
 
     root_dir = args.root or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     torch.set_num_threads(max(1, os.cpu_count() or 4))
+    if args.train_amp:
+        if not args.cab_ir:
+            raise SystemExit("--train-amp needs --cab-ir")
+        train_amp_main(args, root_dir)
+        return
 
     src_meta = None
     if args.di_wav.lower().endswith(".tubsource"):
@@ -1558,6 +1775,9 @@ def main():
               + " / ".join(f"{v:.2f}" for v in VARIANT["h_tgt"]), flush=True)
     print("\nTarget Guitar Fingerprint:", {k: round(v, 2) for k, v in tgt_fp.items()}, flush=True)
 
+    global RIG_BANK
+    from rig_bank import CabinetBank, pedal, fit_pedal, amp_only, DRIVES, DEFAULT_PEDAL
+    RIG_BANK = CabinetBank(root_dir, sr, args.user_cabs) if args.real_cab else None
     di_search = di_gated[SEL["start"]:SEL["start"] + int(14 * sr)] if SEL["mode"] == "aligned" else di_gated[:min(len(di_gated), int(14 * sr))]
     di_act_rms = float(np.sqrt(np.mean(extract_active(di_gated, sr, -50.0) ** 2))) + 1e-8
     base_gain_db = float(20.0 * math.log10(0.08 / di_act_rms))
@@ -1574,7 +1794,13 @@ def main():
               + ("" if CLAR["fx"] is not None else " (too few: not part of the choice)"), flush=True)
 
     # Smart gain tier filter so we audit all relevant real .nam studio amps quickly!
-    all_amps = load_v6_amp_bank(root_dir)
+    all_amps = [a for a in load_v6_amp_bank(root_dir) if amp_only(a)]
+    if args.match_amp:
+        all_amps = [a for a in all_amps if a["name"] == args.match_amp]
+    if not all_amps:
+        raise SystemExit("No eligible amp-only capture. Check the capture pack or the requested amp.")
+    if args.match_drive and not RIG_BANK:
+        raise SystemExit("Pedal fitting requires the measured cabinet bank.")
     if tgt_fp["p99_p50"] > 6.5 and tgt_fp["zcr_med"] < 1400:
         tiers = ["user", "clean", "blues", "rock"]
     elif tgt_fp["p99_p50"] > 5.0 and tgt_fp["zcr_med"] < 2100:
@@ -1628,6 +1854,8 @@ def main():
         except Exception as e:
             print(f"[Warn] Skipped {amp_info['name']}: {e}", flush=True)
 
+    if not s1_results:
+        raise SystemExit("No amp-only capture could be rendered.")
     s1_results.sort(key=lambda x: x[0])
     top5 = s1_results[:8] if SEL["mode"] == "aligned" else s1_results[:5]
     if SEL["mode"] == "aligned":
@@ -1735,6 +1963,24 @@ def main():
     print(f"\n>>> 4-STAGE WINNER: {win_amp['name']} (in={win_in_db:+.1f}dB, HPF={win_hpf_hz:.0f}Hz, Mid={win_mid_db:+.1f}dB, Atk={win_att_b:.1f}, Tight={win_sus_t:.2f}, loss={best_loss:.2f}) <<<", flush=True)
 
     ft_info = None
+    # Fit an independent pedal before the chosen NAM. Keep the dry source intact.
+    pedal_model, pedal_knobs, drive_fit = 0, DEFAULT_PEDAL, None
+    if RIG_BANK is not None:
+        emit_progress(91, "Fitting a separate pedal against bypass...")
+        def score_pedal(model, drive, tone, level):
+            x = pedal(di_search, sr, model, drive, tone, level)
+            raw = run_nam_audio(win_amp["path"], x, sr, **win_kw)
+            ir, dev = RIG_BANK.choose(extract_active(raw, sr, -42.), tgt_s1)
+            y = fftconvolve(raw, ir)[:len(raw)].astype(np.float32)
+            return sel_loss(y, sel_fingerprint(y, sr), tgt_fp, dev, sr) + fizz_penalty(y, sr) + .12*dev
+
+        pedal_model, pedal_knobs, dry_cost, cost = fit_pedal(score_pedal, args.match_drive)
+        drive_fit = dict(model=DRIVES[pedal_model], bypassLoss=dry_cost, selectedLoss=cost,
+                         pinned=args.match_drive is not None)
+        print(f"[Pedals] {drive_fit} controls={pedal_knobs}", flush=True)
+        di = pedal(di, sr, pedal_model, *pedal_knobs)
+        di_gated = pedal(di_gated, sr, pedal_model, *pedal_knobs)
+        di_search = pedal(di_search, sr, pedal_model, *pedal_knobs)
     ft_steps = VARIANT["finetune"]
     if VARIANT["fizz_retry"] and VARIANT["h_tgt"] is not None:
         # artifact check: how much more hash than the record does the chosen amp make?  Fine-tune only if needed.
@@ -1777,7 +2023,8 @@ def main():
             ft_path = os.path.join(ft_dir, hashlib.sha256((win_amp["path"] + str(time.time())).encode()).hexdigest()[:12] + ".nam")
             with open(ft_path, "w", encoding="utf-8") as f_ft:
                 json.dump(nj2, f_ft)
-            win_amp = dict(win_amp, path=ft_path, name=win_amp["name"] + " (fine-tuned)")
+            # Keep the library identity for pedalboard selection and subsequent DI-only training.
+            win_amp = dict(win_amp, path=ft_path)
             print(f"[Fine-tune] mel {ft_info['mel_before']:.2f} -> {ft_info['mel_after']:.2f} dB, texture {ft_info['tex_before']:.2f} -> "
                   f"{ft_info['tex_after']:.2f} dB in {ft_info['seconds']:.0f} s", flush=True)
     elif ft_steps > 0:
@@ -1788,80 +2035,9 @@ def main():
     # is kept only while the amp lets clearly less through AND is still the amp it was (tone of loud and of dying
     # notes).  The cab is solved after this, so it is matched to the amp as it will be played.
     clean_info = None
-    try:
-        import amp_clean as acl
-    except Exception as e:                                # an engine folder without the training files: capture as before
-        acl = None
-        if VARIANT["clean_amp"] > 0:
-            print(f"[Clean amp] not available ({e}); the amp is used as it is", flush=True)
-    if VARIANT["clean_amp"] > 0 and acl is not None:
-        emit_progress(91, f"Teaching {win_amp['name']} to ignore noise on your DI...")
-        with open(win_amp["path"], "r", encoding="utf-8") as f_nam:
-            nj = json.load(f_nam)
-        pre_raw = run_nam_audio(win_amp["path"], di_gated, sr, **win_kw)
-        prov_ir, _ = solve_cab_ir(pre_raw, extract_active(pre_raw, sr, -42.0), tgt_act, sr)
-        ft_dir = os.path.join(root_dir, "Models", ".finetuned"); os.makedirs(ft_dir, exist_ok=True)
-        tag = hashlib.sha256((win_amp["path"] + "clean" + str(time.time())).encode()).hexdigest()[:12]
-        n_rounds = len(CLEAN_ROUNDS); per = max(200, int(VARIANT["clean_amp"]) // n_rounds)
-        cur, best, kept, t_c = None, None, 0, time.time()
-        for r, w in enumerate(CLEAN_ROUNDS, 1):
-            emit_progress(91, f"Teaching {win_amp['name']} to ignore noise: round {r} of {n_rounds}"
-                          + (f" (noise under the notes {best[1]['hashAfterDb'] - best[1]['hashBeforeDb']:+.0f} dB so far)" if best else "") + "...")
-            try:
-                nj2, info = acl.clean_amp(nj, di, sr, win_in_db, win_hpf_hz, win_mid_db, win_att_b, win_sus_t, prov_ir, steps=per,
-                                          sens_w=w * VARIANT["clean_amp_w"], init_json=cur, seed=r,
-                                          max_seconds=VARIANT["clean_amp_s"] / n_rounds,
-                                          log=lambda m: print(m, flush=True), device=nam_device())
-            except Exception as e:
-                print(f"[Clean amp] round {r} failed: {e}", flush=True)
-                break
-            if info.get("skipped"):
-                break
-            c_path = os.path.join(ft_dir, f"{tag}_r{r}.nam")
-            with open(c_path, "w", encoding="utf-8") as f_c:
-                json.dump(nj2, f_c)
-            chk = acl.check(win_amp["path"], c_path, di, sr, prov_ir, win_kw)
-            same_amp = (chk["toneErrorDb"] < CLEAN_LIMITS["error"] and chk["toneShiftDb"] < CLEAN_LIMITS["shift"]
-                        and chk["dyingShiftDb"] < CLEAN_LIMITS["dying_shift"] and abs(chk["dyingLevelDb"]) < CLEAN_LIMITS["dying_level"]
-                        and abs(chk["softLevelDb"]) < CLEAN_LIMITS["soft_level"] and chk["softShiftDb"] < CLEAN_LIMITS["soft_shift"]
-                        and chk["thdBeforeDb"] - chk["thdAfterDb"] < CLEAN_LIMITS["thd_drop"])
-            # one figure for "cleaner": noise under loud notes, dying notes and sustained chords, and the output on noise alone
-            chk["cleanerDb"] = float(np.mean([chk["hashBeforeDb"] - chk["hashAfterDb"], chk["hashDyingBeforeDb"] - chk["hashDyingAfterDb"],
-                                              chk["hashSustainBeforeDb"] - chk["hashSustainAfterDb"],
-                                              min(30.0, chk["gapLoudNoiseBeforeDb"] - chk["gapLoudNoiseAfterDb"]),
-                                              2.0 * (chk["chordClarityAfterDb"] - chk["chordClarityBeforeDb"])]))
-            better = chk["cleanerDb"] > (best[1]["cleanerDb"] + 0.7 if best else 2.0)
-            print(f"[Clean amp] round {r}: noise under loud notes {chk['hashBeforeDb']:+.1f} -> {chk['hashAfterDb']:+.1f} dB, "
-                  f"dying notes {chk['hashDyingBeforeDb']:+.1f} -> {chk['hashDyingAfterDb']:+.1f}, sustained chords "
-                  f"{chk['hashSustainBeforeDb']:+.1f} -> {chk['hashSustainAfterDb']:+.1f}; output on hiss alone "
-                  f"{chk['gapNoiseBeforeDb']:+.1f} -> {chk['gapNoiseAfterDb']:+.1f} dB (hiss 20 dB louder: {chk['gapLoudNoiseBeforeDb']:+.1f} -> "
-                  f"{chk['gapLoudNoiseAfterDb']:+.1f}) | same amp? difference {chk['toneErrorDb']:.1f} dB, tone shift loud {chk['toneShiftDb']:.2f} / "
-                  f"dying {chk['dyingShiftDb']:.2f} / soft playing {chk['softShiftDb']:.2f} dB rms, level of dying notes {chk['dyingLevelDb']:+.1f} / "
-                  f"soft playing {chk['softLevelDb']:+.1f} dB; chord clarity {chk['chordClarityBeforeDb']:.1f} -> {chk['chordClarityAfterDb']:.1f} dB, "
-                  f"single-note THD {chk['thdBeforeDb']:.1f} -> {chk['thdAfterDb']:.1f} dB -> "
-                  f"{'kept' if same_amp and better else ('no longer the same amp: stop' if not same_amp else 'no further gain: stop')}", flush=True)
-            if not (same_amp and better):
-                os.remove(c_path)
-                break
-            if best:
-                os.remove(best[0])
-            best, cur, kept = (c_path, chk), nj2, kept + 1
-        if best:
-            clean_info = dict(best[1], kept=True, rounds=kept, seconds=time.time() - t_c)
-            win_amp = dict(win_amp, path=best[0])
-            if args.drive_restore != 0.0:
-                # The training makes the amp respond less to what is small (noise) and trades a little distortion for
-                # chord clarity; played, that reads as slightly under-driven.  A fixed amount of input gain gives the
-                # drive back (by ear, 2026-12-02: +3 dB; +6 and +10 were not preferred).  A sine's THD cannot set this:
-                # it does not rise with drive on a saturated amp.  The cab is solved after this, so the tone is matched.
-                win_in_db += float(args.drive_restore); win_kw["input_gain_db"] = win_in_db
-                clean_info["driveRestoreDb"] = float(args.drive_restore)
-                print(f"[Clean amp] drive restored: {args.drive_restore:+.1f} dB into the trained amp", flush=True)
-            print(f"[Clean amp] done in {time.time() - t_c:.0f} s: noise under loud notes {best[1]['hashBeforeDb']:+.1f} -> "
-                  f"{best[1]['hashAfterDb']:+.1f} dB, under dying notes {best[1]['hashDyingBeforeDb']:+.1f} -> {best[1]['hashDyingAfterDb']:+.1f} dB", flush=True)
-        else:
-            clean_info = {"kept": False}
-            print("[Clean amp] no round passed the check: the original amp is used", flush=True)
+    if VARIANT["clean_amp"] > 0:
+        win_amp, win_in_db, clean_info = run_clean_amp(win_amp, win_in_db, win_hpf_hz, win_mid_db, win_att_b, win_sus_t, win_kw, di, di_gated,
+                                                        sr, tgt_act, root_dir, args.drive_restore)
 
     # GATE: as gentle as this amp allows.  The Smart Gate counts anything a set range under what was just played as
     # noise.  A rig that turns the end of a chord into full-level hash needs a short range (24 dB); an amp that is
@@ -1879,7 +2055,7 @@ def main():
         print(f"[Gate] range not set: {e}", flush=True)
 
     # Full render through Stage 1 (Pre-Articulation) -> Stage 2 (Real NAM) -> Stage 3 (2048-tap Cab IR)
-    emit_progress(92, "Solving clean 2048-tap Tone-Match Cab IR...")
+    emit_progress(92, "Rendering cabinet and fitting corrective EQ...")
     if args.cab_low_smooth <= 0.0 and SEL["mode"] != "aligned":
         # The DI does not play the record's notes: below 300 Hz a fine match would write the difference between the two
         # sets of notes into the cab (measured: peaks and notches up to 30 dB, 34 ms of ringing, the weakest note of a
@@ -1889,11 +2065,9 @@ def main():
     raw_full = run_nam_audio(win_amp["path"], di_gated, sr, **win_kw)
     raw_full_act = extract_active(raw_full, sr, -42.0)
     final_ir, _ = solve_cab_ir(raw_full, raw_full_act, tgt_act, sr, final=True)
-    real_cab_name = ""
-    if VARIANT["real_cab"]:
-        import real_cab as rcab
-        final_ir, real_cab_name = rcab.rebuild(final_ir, sr, root_dir)
-        print(f"[Real cab] matched cab rebuilt on '{real_cab_name}' + a gentle correction below 5 kHz", flush=True)
+    real_cab_name = RIG_BANK.selected["name"] if RIG_BANK else ""
+    if RIG_BANK:
+        print("[Cabinet]", real_cab_name, flush=True)
     wet_full = fftconvolve(raw_full, final_ir, mode='full')[:len(di)].astype(np.float32)
     top_close = 0.0
     if args.top_close > 0.0:
@@ -1930,6 +2104,12 @@ def main():
         except Exception as e:
             print(f"[Floor cap] skipped: {e}", flush=True)
 
+    if RIG_BANK:
+        from rig_bank import residual_eq, finish_eq
+        final_ir = residual_eq(final_ir, extract_active(wet_full, sr), tgt_act, sr)
+        wet_full = fftconvolve(raw_full, final_ir, mode='full')[:len(di)].astype(np.float32)
+        final_ir = finish_eq(final_ir, extract_active(wet_full, sr), tgt_act, sr)
+        wet_full = fftconvolve(raw_full, final_ir, mode='full')[:len(di)].astype(np.float32)
     wet_act = extract_active(wet_full, sr, -42.0)
     rms_w = float(np.sqrt(np.mean(wet_act ** 2))) + 1e-8
     rms_t = float(np.sqrt(np.mean(tgt_act ** 2))) + 1e-8
@@ -1972,6 +2152,18 @@ def main():
         emit_progress(93, "Checking the top end against the record...")
         wet_polished, df_hz = choose_defizz(wet_v2.astype(np.float32).copy(), tgt, sr)
         polish_weights = {"outputTrim": 1.0, "deFizzLpfHz": float(df_hz)}
+    post_eq = {}
+    if RIG_BANK and is_full_mix:
+        from rig_bank import fit_post_eq, apply_post_eq, KEYS
+        try:
+            original_mix = tgt_raw[:n,0] if tgt_raw.ndim==2 else tgt_raw[:n]
+            gains = fit_post_eq(wet_polished, tgt, original_mix, sr, extract_active)
+            if np.any(gains) and np.all(np.isfinite(gains)):
+                wet_polished = apply_post_eq(wet_polished,sr,gains)
+                post_eq = dict(zip(KEYS,gains.tolist()))
+                print("[Match EQ] editable trims (dB)", post_eq, flush=True)
+        except ValueError as error:
+            print(f"[Match EQ] using flat trims: {error}",flush=True)
     pk = float(np.max(np.abs(wet_polished)))
     if pk > 0.98:
         sc = 0.98 / pk
@@ -2078,7 +2270,16 @@ def main():
         "namPreAttackBoost": float(win_att_b),
         "namPreSustainTight": float(win_sus_t),
         "namModelName": win_amp["name"],
-        "cabModelName": (f"{real_cab_name} + correction" if real_cab_name else cab_label),
+        "cabModelName": real_cab_name or cab_label,
+        "rigDrive": pedal_model,
+        "pedalGain": pedal_knobs[0], "pedalTone": pedal_knobs[1], "pedalLevel": pedal_knobs[2],
+        "driveFit": drive_fit,
+        **post_eq,
+        "baseCabIr": RIG_BANK.base.tolist() if RIG_BANK else [],
+        "cabSource": RIG_BANK.selected if RIG_BANK else None,
+        "correctionDb": RIG_BANK.eq.tolist() if RIG_BANK else [],
+        "residualEq": bool(RIG_BANK),
+        "finishEq": bool(RIG_BANK),
         "engineVariant": {"bank": VARIANT["bank"], "fizzAware": VARIANT["fizz_w"], "finetuneSteps": int(ft_steps if ft_info else 0),
                           "realCab": bool(VARIANT["real_cab"]), "fizzRetry": bool(VARIANT["fizz_retry"])},
         "fineTune": ft_info,

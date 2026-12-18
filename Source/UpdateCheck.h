@@ -3,11 +3,12 @@
 // the latest release. Nothing is downloaded or installed: when there is a newer version the header says so, and the
 // release page opens in the player's own browser only when they press the button. The player can turn it off at any time.
 // The choice and the last result are kept for every project and both plugin instances, in
-// %APPDATA%\TubeForge\Updates.settings (on a Mac: ~/Library/Application Support/TubeForge).
+// Documents/TubeForge/Settings/Updates.settings.
 
 #include <juce_core/juce_core.h>
 #include <juce_data_structures/juce_data_structures.h>
 #include <functional>
+#include "PresetRow.h"
 
 namespace tubforge::updates
 {
@@ -43,7 +44,7 @@ inline void withSettings(const std::function<void(juce::PropertiesFile&)>& fn)
     o.folderName = "TubeForge";
     o.osxLibrarySubFolder = "Application Support";
     o.processLock = &lock;
-    juce::PropertiesFile p(o);
+    juce::PropertiesFile p(presetstore::folder("Settings").getChildFile("Updates.settings"),o);
     fn(p);
     p.saveIfNeeded();
 }

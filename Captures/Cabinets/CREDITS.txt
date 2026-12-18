@@ -1,0 +1,48 @@
+TubeForge measured cabinet responses
+
+Bastian Karschewski (Jester Dyne Productions)
+Emerald Pack 1.0 and Brutal Pack (see original handbook licence pages)
+https://www.jester-dyne-productions.com/emerald-ir-pack/
+https://www.jester-dyne-productions.com/brutal-ir-pack/
+CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/
+
+Jensen, Celestion and ENGL recordings by jesterdyne on Freesound
+Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+See index.json in this folder for individual titles, authors, original
+recording links and lossless mirror URLs from https://axion.cab/irs/MANIFEST.json.
+
+The WAVs are edited for playback in TubeForge. Processing includes conversion
+to mono 48 kHz floating point where needed, onset trimming, a 2048-sample
+window with an end fade, and energy normalization. Presets may apply EQ
+and sample rate conversion. The individual responses include alternative
+speaker, microphone and placement choices for the same cabinets.
+No endorsement by any contributor or manufacturer is implied.
+
+Additional recordings in the 60-response bank
+
+Kristoffer Ekstrand, Adventure Kid Research & Technology
+Speakers & amps, AK-SPKRS.zip, 14 recordings from the six named guitar
+cabinet categories. The numbered takes are variants. The author does not
+identify each physical cabinet model or provide serial numbers.
+https://www.adventurekid.se/akrt/free-reverb-impulse-responses/
+Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+
+Soundwoofer, including Rocksta Reactions and the Mad Steex collaboration
+11 recordings from eight cabinet groups. Soundwoofer described the library,
+including multi-mic mixes, as public domain. PD in the browser refers to
+that statement. These files are not labelled CC0.
+https://homerecording.com/bbs/threads/impulse-response-library.403996/
+https://www.kvraudio.com/news/soundwoofer-launches-new-section-of-public-domain-impulse-response-library-47884
+Rocksta session information
+https://www.kvraudio.com/video/soundwoofer---reactions-at-rocksta-sound-ranch-12594
+David Laboga 2x12 V30 + K100, Mad Steex and Soundwoofer, Mix 3
+https://www.kvraudio.com/video/mad-steex-ft-soundwoofer-create-a-free-pack-of-custom-mix-impulse-reponses-13106
+Fender Deluxe Reverb, preserved by J. F. Santos
+https://github.com/jfsantos/guitar-fx/tree/f692d2357010a2cb7636c8dbfe7497ae43b04bcf
+
+The same mono conversion, trimming, windowing and normalization described
+above were applied to these recordings. See index.json for original titles,
+source and archive URLs, file checksums and grouping. Groups describe the
+source labels. They do not certify 19 distinct physical cabinets.

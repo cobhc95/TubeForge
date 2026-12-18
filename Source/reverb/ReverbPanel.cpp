@@ -76,7 +76,7 @@ ReverbPanel::ReverbPanel(juce::AudioProcessorValueTreeState& state, std::functio
 {
     seedStockPresets(state_);
 
-    addAndMakeVisible(onSwitch_);
+    addChildComponent(onSwitch_);
     onSwitch_.setTooltip("Reverb on or off. Off = the rig passes untouched and the reverb uses no CPU.");
     onAtt_ = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(state_, "rvOn", onSwitch_);
 
@@ -187,7 +187,7 @@ void ReverbPanel::resized()
     auto area = getLocalBounds().reduced(16, 12);
     topBar_ = area.removeFromTop(44);
     area.removeFromTop(10);
-    knobs_ = area.removeFromBottom(268);
+    knobs_ = area.removeFromBottom(getHeight()<500?194:268);
     area.removeFromBottom(10);
     graph_ = area;
 
@@ -226,7 +226,7 @@ void ReverbPanel::paint(juce::Graphics& g)
     }
     g.setColour(kText);
     g.setFont(juce::FontOptions(15.0f, juce::Font::bold));
-    g.drawText("REVERB", topBar_.reduced(10, 0).withTrimmedLeft(56).withWidth(84), juce::Justification::centredLeft);
+    g.drawText("REVERB", topBar_.reduced(10, 0).withTrimmedLeft(0).withWidth(84), juce::Justification::centredLeft);
 
     // ---- the room's decay
     auto gr = graph_.reduced(14, 10);

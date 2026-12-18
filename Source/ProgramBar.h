@@ -1,6 +1,6 @@
 #pragma once
 // The preset selector in the header (called a program in the code and its files): the whole program (gate, amp and its knobs, reverb) in one preset.
-// Separate from the amp presets on the Rig tab: an amp preset changes the amp only, a program changes everything.
+// Programs also store the learned gate data.
 #include <juce_gui_extra/juce_gui_extra.h>
 #include "PluginProcessor.h"
 
@@ -12,10 +12,9 @@ public:
         const juce::Colour bg(0xff1d1d20), text(0xfff1f5f9);
         box_.setColour(juce::ComboBox::backgroundColourId, bg);
         box_.setColour(juce::ComboBox::textColourId, text);
-        box_.setTextWhenNothingSelected("Preset: none chosen");
+        box_.setTextWhenNothingSelected("Full rig");
         box_.setTextWhenNoChoicesAvailable("No preset saved yet");
-        box_.setTooltip("Presets: the whole of TubeForge in one file (gate, amp, knobs, reverb). "
-                        "An amp preset on the Rig tab changes only the amp.");
+        box_.setTooltip("Save and recall the complete rig, including the learned gate profile.");
         box_.onChange = [this] {
             if (box_.getSelectedId() > 0) processor_.loadProgram(box_.getText());
         };
@@ -59,7 +58,7 @@ public:
     {
         g.setColour(juce::Colour(0xff8a8a92));
         g.setFont(juce::FontOptions(11.5f, juce::Font::bold));
-        g.drawText("PRESET", getLocalBounds().withWidth(70), juce::Justification::centredLeft);
+        g.drawText("PROGRAM", getLocalBounds().withWidth(70), juce::Justification::centredLeft);
     }
 
 private:

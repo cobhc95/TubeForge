@@ -1,0 +1,596 @@
+[
+  {
+    "name": "1960AX 01",
+    "file": "1960AX 01.wav",
+    "credit": "Jester Dyne / CC0",
+    "source": "Emerald-Pack-1.0.zip / Emerald Pack 1.0/Impulses/48kHz/1_Nacho_Guacamole_48.wav",
+    "sha256": "c33510f07db8605c2956a12571875eadbab3ca2ddaab26b0e2139765940d9b63",
+    "group": "1960AX"
+  },
+  {
+    "name": "1960AX 02",
+    "file": "1960AX 02.wav",
+    "credit": "Jester Dyne / CC0",
+    "source": "Emerald-Pack-1.0.zip / Emerald Pack 1.0/Impulses/48kHz/2_Pickle_Punisher_48.wav",
+    "sha256": "0744441c4167f2087872b6e5fc03a23bf5937b0a72de0a0401ee4aeb8251faf6",
+    "group": "1960AX"
+  },
+  {
+    "name": "1960AX 03",
+    "file": "1960AX 03.wav",
+    "credit": "Jester Dyne / CC0",
+    "source": "Emerald-Pack-1.0.zip / Emerald Pack 1.0/Impulses/48kHz/3_Wasabi_Warrior_48.wav",
+    "sha256": "9c04f97058780d92d3d2c31c26ecf725283dc6609b144ed8fd039d788ff6157f",
+    "group": "1960AX"
+  },
+  {
+    "name": "1960AX 04",
+    "file": "1960AX 04.wav",
+    "credit": "Jester Dyne / CC0",
+    "source": "Emerald-Pack-1.0.zip / Emerald Pack 1.0/Impulses/48kHz/4_Pesto_Paladin_48.wav",
+    "sha256": "8bb099f4b8c8922129f99665bc342355d8200ffc4c57f679ffb858d5b7ee3b2e",
+    "group": "1960AX"
+  },
+  {
+    "name": "1960AX 05",
+    "file": "1960AX 05.wav",
+    "credit": "Jester Dyne / CC0",
+    "source": "Emerald-Pack-1.0.zip / Emerald Pack 1.0/Impulses/48kHz/5_Don_Spinacio_48.wav",
+    "sha256": "07543b74eec0ededd047ee5109ec207616189db1558be97ed710abeeeeadbe55",
+    "group": "1960AX"
+  },
+  {
+    "name": "1960AX 06",
+    "file": "1960AX 06.wav",
+    "credit": "Jester Dyne / CC0",
+    "source": "Emerald-Pack-1.0.zip / Emerald Pack 1.0/Impulses/48kHz/6_Kill_Dill_48.wav",
+    "sha256": "7c9a1c8ec658d33b3bd01c081e43d39b78f2e864edde92b5afc658551688456c",
+    "group": "1960AX"
+  },
+  {
+    "name": "BG412S 10",
+    "file": "BG412S 10.wav",
+    "credit": "Jester Dyne / CC0",
+    "source": "JestersBrutalPack_1.0.zip / Jesters_Brutal_Pack_1.0/Impulses/48kHz/10_October_32th.wav",
+    "sha256": "caeb44d5654f2b3a2f15fcb2bbe544ec38c84c7579e31da1c1c5cd17b297ce2a",
+    "group": "BG412S"
+  },
+  {
+    "name": "BG412S 11",
+    "file": "BG412S 11.wav",
+    "credit": "Jester Dyne / CC0",
+    "source": "JestersBrutalPack_1.0.zip / Jesters_Brutal_Pack_1.0/Impulses/48kHz/11_Wumbo.wav",
+    "sha256": "e8a27eb55e4efeb103821b7e11dbc34d7ed529a280adfe19755d917cc5943f8c",
+    "group": "BG412S"
+  },
+  {
+    "name": "BG412S 12",
+    "file": "BG412S 12.wav",
+    "credit": "Jester Dyne / CC0",
+    "source": "JestersBrutalPack_1.0.zip / Jesters_Brutal_Pack_1.0/Impulses/48kHz/12_World_Collider.wav",
+    "sha256": "4c93277d3903bb0fdb4effb5127d067ab5659899f3f65dea7a93eda9fc0ecc07",
+    "group": "BG412S"
+  },
+  {
+    "name": "BG412S 13",
+    "file": "BG412S 13.wav",
+    "credit": "Jester Dyne / CC0",
+    "source": "JestersBrutalPack_1.0.zip / Jesters_Brutal_Pack_1.0/Impulses/48kHz/13_Cannibal_Choir.wav",
+    "sha256": "2623c1bb2dae9a3ca46528e7f1554fa541369fd4c40768e8337e8d0a922c119d",
+    "group": "BG412S"
+  },
+  {
+    "name": "BG412S 14",
+    "file": "BG412S 14.wav",
+    "credit": "Jester Dyne / CC0",
+    "source": "JestersBrutalPack_1.0.zip / Jesters_Brutal_Pack_1.0/Impulses/48kHz/14_Cathode_Ray_Fleshburn.wav",
+    "sha256": "85c7d6bbbb54457ea2037752a9013099159cdd5c7042cc5a32f5b80e5cc33593",
+    "group": "BG412S"
+  },
+  {
+    "name": "BG412S 15",
+    "file": "BG412S 15.wav",
+    "credit": "Jester Dyne / CC0",
+    "source": "JestersBrutalPack_1.0.zip / Jesters_Brutal_Pack_1.0/Impulses/48kHz/15_Impaler_Jim.wav",
+    "sha256": "71efa58b514683af43e1b48642c1682c90e8239118572f9237e1084faf276b0c",
+    "group": "BG412S"
+  },
+  {
+    "name": "BG412S 01",
+    "file": "BG412S 01.wav",
+    "credit": "Jester Dyne / CC0",
+    "source": "JestersBrutalPack_1.0.zip / Jesters_Brutal_Pack_1.0/Impulses/48kHz/1_Cookie_Monster.wav",
+    "sha256": "aad345ac38ae75c50a6fb6025355d8389f2667b50f5c497215f2c387b615654e",
+    "group": "BG412S"
+  },
+  {
+    "name": "BG412S 02",
+    "file": "BG412S 02.wav",
+    "credit": "Jester Dyne / CC0",
+    "source": "JestersBrutalPack_1.0.zip / Jesters_Brutal_Pack_1.0/Impulses/48kHz/2_Darth_Genocider.wav",
+    "sha256": "29dde8a4ae8b215b29178a8e92ce8490ec82f7f8c1ec41d8f4ace5959d068b1d",
+    "group": "BG412S"
+  },
+  {
+    "name": "BG412S 03",
+    "file": "BG412S 03.wav",
+    "credit": "Jester Dyne / CC0",
+    "source": "JestersBrutalPack_1.0.zip / Jesters_Brutal_Pack_1.0/Impulses/48kHz/3_Kitten_Slayer.wav",
+    "sha256": "eb8f870ee59d73ff9a7d4f2f6e75c36754096b3bbabb6c690758cf838ea4b50b",
+    "group": "BG412S"
+  },
+  {
+    "name": "BG412S 04",
+    "file": "BG412S 04.wav",
+    "credit": "Jester Dyne / CC0",
+    "source": "JestersBrutalPack_1.0.zip / Jesters_Brutal_Pack_1.0/Impulses/48kHz/4_Kaiju_Tamer.wav",
+    "sha256": "cd94666e0b79a64d40c235ec8e2910b95585c99a11d187dfaa7a6b8571628364",
+    "group": "BG412S"
+  },
+  {
+    "name": "BG412S 05",
+    "file": "BG412S 05.wav",
+    "credit": "Jester Dyne / CC0",
+    "source": "JestersBrutalPack_1.0.zip / Jesters_Brutal_Pack_1.0/Impulses/48kHz/5_Iceburn_Suicide.wav",
+    "sha256": "e3ffd293cf1393293c600b614c708f7706fdce88fca095771ed22d4f569a5ecc",
+    "group": "BG412S"
+  },
+  {
+    "name": "BG412S 06",
+    "file": "BG412S 06.wav",
+    "credit": "Jester Dyne / CC0",
+    "source": "JestersBrutalPack_1.0.zip / Jesters_Brutal_Pack_1.0/Impulses/48kHz/6_Vertical_Lip_Stabber.wav",
+    "sha256": "ea8b4ddfbe137c47910bfccf142adc7029f81646eaa172e724aab404ec6b4f84",
+    "group": "BG412S"
+  },
+  {
+    "name": "BG412S 07",
+    "file": "BG412S 07.wav",
+    "credit": "Jester Dyne / CC0",
+    "source": "JestersBrutalPack_1.0.zip / Jesters_Brutal_Pack_1.0/Impulses/48kHz/7_Manslaughter_Joe.wav",
+    "sha256": "6ab01b3d0d8b0e521ec1a10255ee64c0795622f2fbb2f2edce7acd5b6d67d737",
+    "group": "BG412S"
+  },
+  {
+    "name": "BG412S 08",
+    "file": "BG412S 08.wav",
+    "credit": "Jester Dyne / CC0",
+    "source": "JestersBrutalPack_1.0.zip / Jesters_Brutal_Pack_1.0/Impulses/48kHz/8_Big_Bubba.wav",
+    "sha256": "1758382716c90e2dca1eabc8ae5176e862e91e01074399c91cb06d7b4b8aac09",
+    "group": "BG412S"
+  },
+  {
+    "name": "BG412S 09",
+    "file": "BG412S 09.wav",
+    "credit": "Jester Dyne / CC0",
+    "source": "JestersBrutalPack_1.0.zip / Jesters_Brutal_Pack_1.0/Impulses/48kHz/9_Devils_Cunnilingus.wav",
+    "sha256": "7f472e804a0823b6b9bae619cad44b0c2e8552f9b045eede18bf80d18a7abafe",
+    "group": "BG412S"
+  },
+  {
+    "name": "Jensen sm57",
+    "file": "Jensen sm57.wav",
+    "credit": "jesterdyne / CC BY 4.0",
+    "source": "\"jensen cab sm57 center\" by jesterdyne (https://freesound.org/s/116743/) \u2014 CC BY 4.0",
+    "mirror": "https://axion.cab/irs/cabs/jensen-sm57.flac",
+    "sha256": "3ae1455bdb270a55ecda5388ee29754b360f112200d5e7d7327dfcb7c87be996",
+    "group": "Jensen"
+  },
+  {
+    "name": "Jensen e606",
+    "file": "Jensen e606.wav",
+    "credit": "jesterdyne / CC BY 4.0",
+    "source": "\"jensen cab e606 center\" by jesterdyne (https://freesound.org/s/116746/) \u2014 CC BY 4.0",
+    "mirror": "https://axion.cab/irs/cabs/jensen-e606.flac",
+    "sha256": "98445f75f285baa7b37e91b0a7eb5f34fc79e7bd6c382d9de3633e3d419bed8d",
+    "group": "Jensen"
+  },
+  {
+    "name": "Celestion sm57",
+    "file": "Celestion sm57.wav",
+    "credit": "jesterdyne / CC BY 4.0",
+    "source": "\"celestion cabinet sm57 center\" by jesterdyne (https://freesound.org/s/99945/) \u2014 CC BY 4.0",
+    "mirror": "https://axion.cab/irs/cabs/celestion-sm57.flac",
+    "sha256": "2d92db455c93c02b30068099773dad24d01fae9d54c4dc1ceab6cd336c0bdad0",
+    "group": "Celestion"
+  },
+  {
+    "name": "Celestion c414",
+    "file": "Celestion c414.wav",
+    "credit": "jesterdyne / CC BY 4.0",
+    "source": "\"celestion cabinet c414 center\" by jesterdyne (https://freesound.org/s/99941/) \u2014 CC BY 4.0",
+    "mirror": "https://axion.cab/irs/cabs/celestion-c414.flac",
+    "sha256": "8c69244b7177346a35f4b7ae509505e06363d492cbd0dcef95231508aa22ef25",
+    "group": "Celestion"
+  },
+  {
+    "name": "ENGL V30 sm57",
+    "file": "ENGL V30 sm57.wav",
+    "credit": "jesterdyne / CC BY 4.0",
+    "source": "\"ENGL Celestion V30 SM57 center\" by jesterdyne (https://freesound.org/s/116735/) \u2014 CC BY 4.0",
+    "mirror": "https://axion.cab/irs/cabs/engl-v30-sm57.flac",
+    "sha256": "5ea677398adb36d79ba0dee1faee217620959719b4e1546ca9f8d68d7ad2c238",
+    "group": "ENGL"
+  },
+  {
+    "name": "ENGL V30 e606",
+    "file": "ENGL V30 e606.wav",
+    "credit": "jesterdyne / CC BY 4.0",
+    "source": "\"ENGL Celestion V30 e606 center\" by jesterdyne (https://freesound.org/s/116738/) \u2014 CC BY 4.0",
+    "mirror": "https://axion.cab/irs/cabs/engl-v30-e606.flac",
+    "sha256": "224313626e5ce3dbdbc262de8a944b30c3fb72e1486d75f7dd537ea87ec5db13",
+    "group": "ENGL"
+  },
+  {
+    "name": "Jensen sc450",
+    "file": "Jensen sc450.wav",
+    "credit": "jesterdyne / CC BY 4.0",
+    "source": "\"jensen cab sc450 center\" by jesterdyne (https://freesound.org/s/116740/) \u2014 CC BY 4.0",
+    "mirror": "https://axion.cab/irs/cabs/jensen-sc450.flac",
+    "sha256": "ddd664651d0d19e119a7289558048704bb7521ccf1a5ac7a219532762932d686",
+    "group": "Jensen"
+  },
+  {
+    "name": "ENGL V30 sc450",
+    "file": "ENGL V30 sc450.wav",
+    "credit": "jesterdyne / CC BY 4.0",
+    "source": "\"ENGL Celestion V30 SC450 center\" by jesterdyne (https://freesound.org/s/116732/) \u2014 CC BY 4.0",
+    "mirror": "https://axion.cab/irs/cabs/engl-v30-sc450.flac",
+    "sha256": "72603554326d55a69a2ccef32b8ce3a7112d64074ec20b568aad42b4d4db39af",
+    "group": "ENGL"
+  },
+  {
+    "name": "Celestion 606",
+    "file": "Celestion 606.wav",
+    "credit": "jesterdyne / CC BY 4.0",
+    "source": "\"celestion cabinet 606 center\" by jesterdyne (https://freesound.org/s/99933/) \u2014 CC BY 4.0",
+    "mirror": "https://axion.cab/irs/cabs/celestion-606.flac",
+    "sha256": "43ca09638507a29601ef4b9bce2403e46d0d7748b3a171d27ba9e37ec187d5c4",
+    "group": "Celestion"
+  },
+  {
+    "name": "Celestion bd300",
+    "file": "Celestion bd300.wav",
+    "credit": "jesterdyne / CC BY 4.0",
+    "source": "\"celestion cabinet bd300 center\" by jesterdyne (https://freesound.org/s/99937/) \u2014 CC BY 4.0",
+    "mirror": "https://axion.cab/irs/cabs/celestion-bd300.flac",
+    "sha256": "b3022d89670a99ced57be1d283f72b47a2b4f0543f4aca299e31c235fd56a594",
+    "group": "Celestion"
+  },
+  {
+    "name": "Jensen sm57 edge",
+    "file": "Jensen sm57 edge.wav",
+    "credit": "jesterdyne / CC BY 4.0",
+    "source": "\"jensen cab sm57 left\" by jesterdyne (https://freesound.org/s/116744/) \u2014 CC BY 4.0",
+    "mirror": "https://axion.cab/irs/cabs/jensen-sm57-edge.flac",
+    "sha256": "deaa9f4913e5784994f21c00538e79918736b57dd358fda183572abbdfe63bd1",
+    "group": "Jensen"
+  },
+  {
+    "name": "Celestion sm57 edge",
+    "file": "Celestion sm57 edge.wav",
+    "credit": "jesterdyne / CC BY 4.0",
+    "source": "\"celestion cabinet sm57 left\" by jesterdyne (https://freesound.org/s/99946/) \u2014 CC BY 4.0",
+    "mirror": "https://axion.cab/irs/cabs/celestion-sm57-edge.flac",
+    "sha256": "44eab99ea9751c6d359ff5c589b8c529b232a7abd90e4f354a2e270db4bd1b7e",
+    "group": "Celestion"
+  },
+  {
+    "name": "ENGL V30 sm57 edge",
+    "file": "ENGL V30 sm57 edge.wav",
+    "credit": "jesterdyne / CC BY 4.0",
+    "source": "\"ENGL Celestion V30 SM57 left\" by jesterdyne (https://freesound.org/s/116736/) \u2014 CC BY 4.0",
+    "mirror": "https://axion.cab/irs/cabs/engl-v30-sm57-edge.flac",
+    "sha256": "add97d7e5fd9c6564ae634d02d817337bfd84f481834affa46a1b7d686fbc023",
+    "group": "ENGL"
+  },
+  {
+    "name": "Celestion c414 edge",
+    "file": "Celestion c414 edge.wav",
+    "credit": "jesterdyne / CC BY 4.0",
+    "source": "\"celestion cabinet c414 left\" by jesterdyne (https://freesound.org/s/99942/) \u2014 CC BY 4.0",
+    "mirror": "https://axion.cab/irs/cabs/celestion-c414-edge.flac",
+    "sha256": "f715f0a321080a9d4effe585438d318baf3a500317b94b333936c9653bc97618",
+    "group": "Celestion"
+  },
+  {
+    "name": "Fender Deluxe Reverb",
+    "file": "Fender Deluxe Reverb.wav",
+    "credit": "Soundwoofer / PD",
+    "group": "Fender Deluxe Reverb",
+    "source": "Soundwoofer Fender Deluxe Reverb (via jfsantos/guitar-fx)",
+    "asset": "https://raw.githubusercontent.com/jfsantos/guitar-fx/f692d2357010a2cb7636c8dbfe7497ae43b04bcf/data/ir.wav",
+    "origin": "https://soundwoofer.com/Impulse/Index/812e25aa-c517-44f9-9cea-23c4f03a72ac",
+    "terms": "https://homerecording.com/bbs/threads/impulse-response-library.403996/",
+    "upstreamSha256": "3c587a468f63cfc80484aeb6f9c3e61163cc0d2c2ea5f72062927c2f6d549f59",
+    "sha256": "d61c9feacc1348987e4f72608c832ce11f019182ff3117e28d1fb48bf6de8b4c"
+  },
+  {
+    "name": "Koch MT184S",
+    "file": "Koch MT184S.wav",
+    "credit": "Soundwoofer / PD",
+    "group": "Koch",
+    "source": "Rocksta Reactions Koch MT184S C -1 1 1.wav",
+    "asset": "https://web.archive.org/web/20221123200144id_/https://soundwoofer.com/File/GetFile?key=ab2c20f2-5744-4cb0-b4b7-8cb3e3b7fe7b&count=false",
+    "origin": "https://soundwoofer.com/File/GetFile?key=ab2c20f2-5744-4cb0-b4b7-8cb3e3b7fe7b&count=false",
+    "terms": "https://homerecording.com/bbs/threads/impulse-response-library.403996/",
+    "upstreamSha256": "6f08ed75b067bee4faaa7bde3f7cf3ce1beddd37db87a4494318874f1dcb7741",
+    "sha256": "218c05adf7f911ef954d80100db92287d90dd303279b7f53c5fa36f905b43fa7"
+  },
+  {
+    "name": "Mesa Traditional SM57",
+    "file": "Mesa Traditional SM57.wav",
+    "credit": "Soundwoofer / PD",
+    "group": "Mesa Traditional",
+    "source": "Rocksta Reactions Mesa Traditional SM57 C 5 -1 3 45.wav",
+    "asset": "https://web.archive.org/web/20250309133413id_/https://soundwoofer.com/File/GetFile?key=c82f4fdc-07b7-45f6-a75b-8e2af2b6d9af&count=false",
+    "origin": "https://soundwoofer.com/File/GetFile?key=c82f4fdc-07b7-45f6-a75b-8e2af2b6d9af&count=false",
+    "terms": "https://homerecording.com/bbs/threads/impulse-response-library.403996/",
+    "upstreamSha256": "66f0aebce4bbafc91897385c0d815e0eabdd612b3f7c1f32d35ddb9d851dcfc6",
+    "sha256": "7fb6d5ef49d033e90e487a486585df728d053cd347821e7c3a4278d29e948e82"
+  },
+  {
+    "name": "David Laboga Mix 3",
+    "file": "David Laboga Mix 3.wav",
+    "credit": "Mad Steex + SW / PD",
+    "group": "David Laboga",
+    "source": "Madsteex.Soundwoofer.David.Laboga.mix.3.wav",
+    "asset": "https://web.archive.org/web/20201125103634id_/https://soundwoofer.com/File/GetFile?key=0c92aad7-454e-4c68-8829-902932b0776d",
+    "origin": "https://soundwoofer.com/File/GetFile?key=0c92aad7-454e-4c68-8829-902932b0776d",
+    "terms": "https://homerecording.com/bbs/threads/impulse-response-library.403996/",
+    "upstreamSha256": "33c18808983cd731faa58eb166d323f3e60a54c9eecd9247664f19e401ec77fe",
+    "sha256": "0c35f01cff526208d6ca0ea7252cf9062cc9caf66a5400b17f68f51de0c48ee1"
+  },
+  {
+    "name": "Mesa Powerhouse SE4400a",
+    "file": "Mesa Powerhouse SE4400a.wav",
+    "credit": "Soundwoofer / PD",
+    "group": "Mesa Powerhouse",
+    "source": "Rocksta Reactions Mesa Powerhouse SE4400a E 0 0 5.wav",
+    "asset": "https://web.archive.org/web/20210103160645id_/https://www.soundwoofer.com/File/GetFile?key=11bb162c-f217-45f4-baa7-24eb0aaa7b7b&count=false",
+    "origin": "https://www.soundwoofer.com/File/GetFile?key=11bb162c-f217-45f4-baa7-24eb0aaa7b7b&count=false",
+    "terms": "https://homerecording.com/bbs/threads/impulse-response-library.403996/",
+    "upstreamSha256": "6d1c4fe399e2c0e5d0dd258fc0d5e57fcefca524f9bb2778c7be43a1b6e36c2d",
+    "sha256": "e5c6b5b819746e2c8ee0d34482c1fe915e1aad56857c7361bbb513fb18e23b9a"
+  },
+  {
+    "name": "Mesa Powerhouse D11L",
+    "file": "Mesa Powerhouse D11L.wav",
+    "credit": "Soundwoofer / PD",
+    "group": "Mesa Powerhouse",
+    "source": "Rocksta Reactions Mesa Powerhouse D11L HL C 0 -6 3 45.wav",
+    "asset": "https://web.archive.org/web/20210103160611id_/https://www.soundwoofer.com/File/GetFile?key=49624a89-29f5-4c38-a75d-6636820b183c&count=false",
+    "origin": "https://www.soundwoofer.com/File/GetFile?key=49624a89-29f5-4c38-a75d-6636820b183c&count=false",
+    "terms": "https://homerecording.com/bbs/threads/impulse-response-library.403996/",
+    "upstreamSha256": "cd3716218c928223582d24c3a13f9e0918bfa758bdb38fb359efca4268c5f2d1",
+    "sha256": "05171ddc162f01d69970dd28b1dfe84d4c09a684becc6bd0d95959e12d0db3f9"
+  },
+  {
+    "name": "Warwick BC20 SM57",
+    "file": "Warwick BC20 SM57.wav",
+    "credit": "Soundwoofer / PD",
+    "group": "Warwick BC20",
+    "source": "Rocksta Reactions Warwick BC20 SM57 A 0 0 0.wav",
+    "asset": "https://web.archive.org/web/20210103155814id_/https://www.soundwoofer.com/File/GetFile?key=430f8b7a-f907-43a7-aa84-e19704728744&count=false",
+    "origin": "https://www.soundwoofer.com/File/GetFile?key=430f8b7a-f907-43a7-aa84-e19704728744&count=false",
+    "terms": "https://homerecording.com/bbs/threads/impulse-response-library.403996/",
+    "upstreamSha256": "79b5bbbecf161e52e3c39010949a1fbdd77087aadab5b49145fa3b7ad0078c01",
+    "sha256": "ca4cd110c327e80b1d91c00584d73af685c4ce52095a8f3ad4e211b01b569335"
+  },
+  {
+    "name": "Warwick BC20 BD300",
+    "file": "Warwick BC20 BD300.wav",
+    "credit": "Soundwoofer / PD",
+    "group": "Warwick BC20",
+    "source": "Rocksta Reactions Warwick BC20 BD300 A -7 -13 1.wav",
+    "asset": "https://web.archive.org/web/20210103155717id_/https://www.soundwoofer.com/File/GetFile?key=1654bf7b-ab12-41f0-9a89-08f7087508f2&count=false",
+    "origin": "https://www.soundwoofer.com/File/GetFile?key=1654bf7b-ab12-41f0-9a89-08f7087508f2&count=false",
+    "terms": "https://homerecording.com/bbs/threads/impulse-response-library.403996/",
+    "upstreamSha256": "03cc3d94e48e14e686817e989781b815247bc49261162bc86e78b23fdc3c7c24",
+    "sha256": "0af75829756d3567d6ff41ef68af226624859d9e9bac75d37a57a7fd24574e8e"
+  },
+  {
+    "name": "Ampeg Classic SM57",
+    "file": "Ampeg Classic SM57.wav",
+    "credit": "Soundwoofer / PD",
+    "group": "Ampeg Classic",
+    "source": "Ampeg Classic SM57 A 0 0 0.wav",
+    "asset": "https://web.archive.org/web/20210105091912id_/https://www.soundwoofer.com/File/GetFile?key=34223bf3-032e-4922-bd41-cc8857f1961f&count=false",
+    "origin": "https://www.soundwoofer.com/File/GetFile?key=34223bf3-032e-4922-bd41-cc8857f1961f&count=false",
+    "terms": "https://homerecording.com/bbs/threads/impulse-response-library.403996/",
+    "upstreamSha256": "77a974d6ae3c322d1a668bee60ffba45ee18e352e6fb2f1f701a44b5fc38ce9c",
+    "sha256": "9fb20df01a063952c89b3ca5e256600b849c280d683e8a0f663189adf9a5921d"
+  },
+  {
+    "name": "Ampeg Classic SE4400a",
+    "file": "Ampeg Classic SE4400a.wav",
+    "credit": "Soundwoofer / PD",
+    "group": "Ampeg Classic",
+    "source": "Ampeg Classic SE4400a B 0 20 7.wav",
+    "asset": "https://web.archive.org/web/20210105091953id_/https://www.soundwoofer.com/File/GetFile?key=3f90b968-c1df-45fb-a1ea-30d924478113&count=false",
+    "origin": "https://www.soundwoofer.com/File/GetFile?key=3f90b968-c1df-45fb-a1ea-30d924478113&count=false",
+    "terms": "https://homerecording.com/bbs/threads/impulse-response-library.403996/",
+    "upstreamSha256": "b2a7442eb9bf83ce0ec73db2c30fe0e8822be4a9e571455cdb44c943eb223624",
+    "sha256": "2d6d5c0cc697807b406faa2f04d52b4bd1863365e2e5c82bc3d81cca8802cfc7"
+  },
+  {
+    "name": "Randall RT412 SM57",
+    "file": "Randall RT412 SM57.wav",
+    "credit": "Soundwoofer / PD",
+    "group": "Randall RT412",
+    "source": "Randall RT412 SM57 A 3 0 2.wav",
+    "asset": "https://web.archive.org/web/20250309133420id_/https://soundwoofer.com/File/GetFile?key=5a8796a2-40b7-4d6e-a96c-1317335e2b24&count=false",
+    "origin": "https://soundwoofer.com/File/GetFile?key=5a8796a2-40b7-4d6e-a96c-1317335e2b24&count=false",
+    "terms": "https://homerecording.com/bbs/threads/impulse-response-library.403996/",
+    "upstreamSha256": "48a63c90e75d61dd053f7390f80574d4031fd40be41160204bb2612d86f6dd94",
+    "sha256": "a2ce3d1daa49d4a8cc313047cd7563ce18d93c74d529d9078fc31aaf319efc41"
+  },
+  {
+    "name": "AK 80s UK 01",
+    "file": "AK 80s UK 01.wav",
+    "credit": "Adventure Kid / CC BY 4.0",
+    "group": "AK 80s UK",
+    "source": "80sUk/AK-SPKRS_80sUk_001.wav",
+    "asset": "https://www.adventurekid.se/wp-content/uploads/AK-SPKRS.zip",
+    "origin": "https://www.adventurekid.se/akrt/free-reverb-impulse-responses/",
+    "terms": "https://creativecommons.org/licenses/by/4.0/",
+    "upstreamSha256": "555744b496cd645e9b38131d7bc41d1c42698450f1a9a97999109ba6dced1a66",
+    "sha256": "52cc6f5b60f07f5fbf2e247b6f7bf247eaecde4775b1afb899fd32b54816a43f"
+  },
+  {
+    "name": "AK 80s UK 02",
+    "file": "AK 80s UK 02.wav",
+    "credit": "Adventure Kid / CC BY 4.0",
+    "group": "AK 80s UK",
+    "source": "80sUk/AK-SPKRS_80sUk_002.wav",
+    "asset": "https://www.adventurekid.se/wp-content/uploads/AK-SPKRS.zip",
+    "origin": "https://www.adventurekid.se/akrt/free-reverb-impulse-responses/",
+    "terms": "https://creativecommons.org/licenses/by/4.0/",
+    "upstreamSha256": "abb906b4e07e21181e32a9a5910864c6be9a0a4528ad7f762c3bb6bbdc114d23",
+    "sha256": "f0cf5e3bb8f84de55d8af0f40425e60e05f1f97f4a485946157cdfbc5d80139d"
+  },
+  {
+    "name": "AK 80s US 01",
+    "file": "AK 80s US 01.wav",
+    "credit": "Adventure Kid / CC BY 4.0",
+    "group": "AK 80s US",
+    "source": "80sUs/AK-SPKRS_80sUs_001.wav",
+    "asset": "https://www.adventurekid.se/wp-content/uploads/AK-SPKRS.zip",
+    "origin": "https://www.adventurekid.se/akrt/free-reverb-impulse-responses/",
+    "terms": "https://creativecommons.org/licenses/by/4.0/",
+    "upstreamSha256": "b65e69a6b1bececaf9cd49476135dc3d6172e80830868a9b9e63b7fdf3774e8d",
+    "sha256": "1c9166804749c659321e2eb3e77359b17e5edaca3de9a61eda6e48863301c235"
+  },
+  {
+    "name": "AK 80s US 02",
+    "file": "AK 80s US 02.wav",
+    "credit": "Adventure Kid / CC BY 4.0",
+    "group": "AK 80s US",
+    "source": "80sUs/AK-SPKRS_80sUs_002.wav",
+    "asset": "https://www.adventurekid.se/wp-content/uploads/AK-SPKRS.zip",
+    "origin": "https://www.adventurekid.se/akrt/free-reverb-impulse-responses/",
+    "terms": "https://creativecommons.org/licenses/by/4.0/",
+    "upstreamSha256": "845e0771be6c61c7fa06f6d184c47262635dfe402562f0df8d2e1d4825d4166a",
+    "sha256": "d231068a4c39099c944a2a4bfdcf6c3d66875bc988d15478051cd1987aec5ba7"
+  },
+  {
+    "name": "AK Modern UK 01",
+    "file": "AK Modern UK 01.wav",
+    "credit": "Adventure Kid / CC BY 4.0",
+    "group": "AK Modern UK",
+    "source": "ModernUk/AK-SPKRS_ModUk_001.wav",
+    "asset": "https://www.adventurekid.se/wp-content/uploads/AK-SPKRS.zip",
+    "origin": "https://www.adventurekid.se/akrt/free-reverb-impulse-responses/",
+    "terms": "https://creativecommons.org/licenses/by/4.0/",
+    "upstreamSha256": "1547b186f7b5bb986d71190f5f2f775ffd4f87f893d68bbd9b0788ae5aa29132",
+    "sha256": "1a7660ade821384cc7f87879448acbd8cee833dd61b3db13e2a2e997b771f713"
+  },
+  {
+    "name": "AK Modern UK 02",
+    "file": "AK Modern UK 02.wav",
+    "credit": "Adventure Kid / CC BY 4.0",
+    "group": "AK Modern UK",
+    "source": "ModernUk/AK-SPKRS_ModUk_002.wav",
+    "asset": "https://www.adventurekid.se/wp-content/uploads/AK-SPKRS.zip",
+    "origin": "https://www.adventurekid.se/akrt/free-reverb-impulse-responses/",
+    "terms": "https://creativecommons.org/licenses/by/4.0/",
+    "upstreamSha256": "025f2219a1b68dc41e8efd5aebe13a36c736373fab4a150305c4b3ccb5909026",
+    "sha256": "afb45fbf9fed7d36ad2f93cb1046d315e01fdbc2f1b9aed8239f6fcb4b0e3916"
+  },
+  {
+    "name": "AK Modern US 01",
+    "file": "AK Modern US 01.wav",
+    "credit": "Adventure Kid / CC BY 4.0",
+    "group": "AK Modern US",
+    "source": "ModernUs/AK-SPKRS_ModUs_001.wav",
+    "asset": "https://www.adventurekid.se/wp-content/uploads/AK-SPKRS.zip",
+    "origin": "https://www.adventurekid.se/akrt/free-reverb-impulse-responses/",
+    "terms": "https://creativecommons.org/licenses/by/4.0/",
+    "upstreamSha256": "9397b00ab632d201bbd339e7f36946b9a9ebbccbc66a68939d7f50b8f7e2c086",
+    "sha256": "10700a636b0abba90aef146d26bb081a85efb7fc2cd0f40901d03a6677aeabab"
+  },
+  {
+    "name": "AK Modern US 02",
+    "file": "AK Modern US 02.wav",
+    "credit": "Adventure Kid / CC BY 4.0",
+    "group": "AK Modern US",
+    "source": "ModernUs/AK-SPKRS_ModUs_002.wav",
+    "asset": "https://www.adventurekid.se/wp-content/uploads/AK-SPKRS.zip",
+    "origin": "https://www.adventurekid.se/akrt/free-reverb-impulse-responses/",
+    "terms": "https://creativecommons.org/licenses/by/4.0/",
+    "upstreamSha256": "98e6b0663acd0e20e13e6af971f0a0ac7f9eb7f17975bde18454fa125842c393",
+    "sha256": "ec4f5fab206ea0e3d23b3c607429781a17d2763a6640888cfe4e4877408bf619"
+  },
+  {
+    "name": "AK Modern US 03",
+    "file": "AK Modern US 03.wav",
+    "credit": "Adventure Kid / CC BY 4.0",
+    "group": "AK Modern US",
+    "source": "ModernUs/AK-SPKRS_ModUs_003.wav",
+    "asset": "https://www.adventurekid.se/wp-content/uploads/AK-SPKRS.zip",
+    "origin": "https://www.adventurekid.se/akrt/free-reverb-impulse-responses/",
+    "terms": "https://creativecommons.org/licenses/by/4.0/",
+    "upstreamSha256": "2a2543966e5349ae599ca5e00c0cac4b0f22361e9a112ffa1f60ada25835f2ff",
+    "sha256": "0462bb907b17628c801a25a8dd71e5bb9d64eb7a0dd2ecb5660bace30aad842e"
+  },
+  {
+    "name": "AK Modern US 04",
+    "file": "AK Modern US 04.wav",
+    "credit": "Adventure Kid / CC BY 4.0",
+    "group": "AK Modern US",
+    "source": "ModernUs/AK-SPKRS_ModUs_004.wav",
+    "asset": "https://www.adventurekid.se/wp-content/uploads/AK-SPKRS.zip",
+    "origin": "https://www.adventurekid.se/akrt/free-reverb-impulse-responses/",
+    "terms": "https://creativecommons.org/licenses/by/4.0/",
+    "upstreamSha256": "5bbcd2add5572080960f7443a6604fdbeee0b8652796bd0394565c9f84620079",
+    "sha256": "6fa8ed08519251b0a08c510778d0614610767220f31f21867c0d996eeea57569"
+  },
+  {
+    "name": "AK Vintage UK 01",
+    "file": "AK Vintage UK 01.wav",
+    "credit": "Adventure Kid / CC BY 4.0",
+    "group": "AK Vintage UK",
+    "source": "VintageUk/AK-SPKRS_VinUk_001.wav",
+    "asset": "https://www.adventurekid.se/wp-content/uploads/AK-SPKRS.zip",
+    "origin": "https://www.adventurekid.se/akrt/free-reverb-impulse-responses/",
+    "terms": "https://creativecommons.org/licenses/by/4.0/",
+    "upstreamSha256": "162f6c16456fc61f821b94f46837762a6d133c19f936c711a923e06d2d140fb8",
+    "sha256": "d55438cc164f9a8fa09ff7fdb289f8d8fdc000379ecdbb83d630f6c91064e326"
+  },
+  {
+    "name": "AK Vintage UK 02",
+    "file": "AK Vintage UK 02.wav",
+    "credit": "Adventure Kid / CC BY 4.0",
+    "group": "AK Vintage UK",
+    "source": "VintageUk/AK-SPKRS_VinUk_002.wav",
+    "asset": "https://www.adventurekid.se/wp-content/uploads/AK-SPKRS.zip",
+    "origin": "https://www.adventurekid.se/akrt/free-reverb-impulse-responses/",
+    "terms": "https://creativecommons.org/licenses/by/4.0/",
+    "upstreamSha256": "c7b01b202e01a3f23fb46b6ded10563a590331d6f26d36ac77efeae55578d642",
+    "sha256": "4098faaa45efe5568a7cec25e0653a5c19a791c5d9c1fd3a077530ae0814f814"
+  },
+  {
+    "name": "AK Vintage US 01",
+    "file": "AK Vintage US 01.wav",
+    "credit": "Adventure Kid / CC BY 4.0",
+    "group": "AK Vintage US",
+    "source": "VintageUs/AK-SPKRS_VinUs_001.wav",
+    "asset": "https://www.adventurekid.se/wp-content/uploads/AK-SPKRS.zip",
+    "origin": "https://www.adventurekid.se/akrt/free-reverb-impulse-responses/",
+    "terms": "https://creativecommons.org/licenses/by/4.0/",
+    "upstreamSha256": "2822ff6819d807e0b1405e0ed365d61cba61169486ece45e7d783fc6dbbb748e",
+    "sha256": "202626375121fabb9a0095ea7659768c8147d3af52430101a5f5ca116abdc9f9"
+  },
+  {
+    "name": "AK Vintage US 02",
+    "file": "AK Vintage US 02.wav",
+    "credit": "Adventure Kid / CC BY 4.0",
+    "group": "AK Vintage US",
+    "source": "VintageUs/AK-SPKRS_VinUs_002.wav",
+    "asset": "https://www.adventurekid.se/wp-content/uploads/AK-SPKRS.zip",
+    "origin": "https://www.adventurekid.se/akrt/free-reverb-impulse-responses/",
+    "terms": "https://creativecommons.org/licenses/by/4.0/",
+    "upstreamSha256": "99b598497ac733ef73f75f1fb15a70d0c6acf0a7b420332224b06ebdb477f88f",
+    "sha256": "767c51c64c8217a7711cf0088ecd81ae07e42f212068d5ea4a37d92a6f16a21c"
+  }
+]

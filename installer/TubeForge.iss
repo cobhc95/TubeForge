@@ -8,13 +8,13 @@
 ;   The plugins and the program are ticked by default; at least one must stay ticked.  The chosen folders are
 ;   remembered for the next update.
 ;   engine  -> %LOCALAPPDATA%\TubeForge Engine (the plugin looks for it there): engine scripts, stock amps and presets
-;   runtime -> unpacked from TubeForge-Runtime-<n>.zip (a browser's "(1)" copy works too) next to the setup (Python, packages, separation model), only when
+;   runtime -> unpacked from TubeForge-Runtime-<n>.zip (a browser's "(1)" copy works too) next to the setup (Python and packages), only when
 ;              the engine does not have runtime <n> yet, so an update needs only the new setup
 #ifndef AppVersion
   #define AppVersion "0.0.0-dev"
 #endif
 #ifndef Runtime
-  #define Runtime "1"
+  #define Runtime "3"
 #endif
 #ifndef StageDir
   #define StageDir "..\dist\stage"
@@ -58,7 +58,7 @@ UninstallDisplayName=TubeForge {#AppVersion}
 CloseApplications=yes
 
 [Messages]
-WelcomeLabel2=This will install [name/ver]: the TubeForge and TubeForge Gate VST3 plugins, the TubeForge program (play without a DAW), the capture engine and the 41 stock amps.%n%nNothing is downloaded. On a first install, keep {#RuntimeZip} in the same folder as this setup.%n%nClose your DAW before continuing.
+WelcomeLabel2=This will install [name/ver]: the TubeForge and TubeForge Gate VST3 plugins, the TubeForge program (play without a DAW), the capture engine and the 58 stock captures.%n%nNothing is downloaded. On a first install, keep {#RuntimeZip} in the same folder as this setup.%n%nClose your DAW before continuing.
 FinishedLabel=TubeForge is installed.%n%nIn a DAW: rescan plugins if needed and add the VST3 plugin "TubeForge" (and "TubeForge Gate" in front of any other amp).%n%nWithout a DAW: start TubeForge from the Start menu, press AUDIO to choose your audio interface and its guitar input, then flip STANDBY to ON.
 
 [Languages]
@@ -80,7 +80,6 @@ Name: "desktopicon"; Description: "A desktop shortcut for the TubeForge program"
 ; the stock amps are replaced as a whole; a new runtime replaces the old one
 Type: filesandordirs; Name: "{app}\Captures\Amps"
 Type: filesandordirs; Name: "{app}\python"; Check: NeedRuntime
-Type: filesandordirs; Name: "{app}\Models\separator"; Check: NeedRuntime
 Type: files; Name: "{app}\runtime.json"; Check: NeedRuntime
 
 [Files]
@@ -226,7 +225,6 @@ var
 begin
   Result := True;
   if not FileExists(EngineDir() + '\python\python.exe') then Exit;
-  if not FileExists(EngineDir() + '\Models\separator\BS-Roformer-SW.ckpt') then Exit;
   if not LoadStringFromFile(EngineDir() + '\runtime.json', Info) then Exit;
   Text := String(Info);
   StringChangeEx(Text, ' ', '', True);

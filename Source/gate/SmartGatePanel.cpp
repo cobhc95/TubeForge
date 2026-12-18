@@ -143,15 +143,15 @@ void SmartGatePanel::timerCallback()
 
 void SmartGatePanel::resized()
 {
-    auto area = getLocalBounds().reduced(16, 12);
+    const bool small=getHeight()<500;
+    auto area = getLocalBounds().reduced(16, small?5:12);
     topBar_ = area.removeFromTop(44);
-    area.removeFromTop(10);
-    knobs_ = area.removeFromBottom(160);
-    area.removeFromBottom(10);
-    flow_ = area.removeFromBottom(40);
-    area.removeFromBottom(10);
+    area.removeFromTop(6);
+    knobs_ = area.removeFromBottom(small?112:160);
+    area.removeFromBottom(6);
+    flow_ = area.removeFromBottom(small?0:40);
+    if(!small) area.removeFromBottom(10);
     graph_ = area;
-
     auto t = topBar_.reduced(10, 8);
     onSwitch_.setBounds(t.removeFromLeft(48));
     t.removeFromLeft(110);                           // "SMART GATE" painted here
@@ -274,13 +274,13 @@ void SmartGatePanel::paint(juce::Graphics& g)
     // top bar
     g.setColour(kText);
     g.setFont(juce::FontOptions(13.0f, juce::Font::bold));
-    g.drawText("SMART GATE", topBar_.getX() + 66, topBar_.getY(), 110, topBar_.getHeight(), juce::Justification::centredLeft);
+    g.drawText("SMART GATE", topBar_.getX() + (onSwitch_.isVisible()?66:12), topBar_.getY(), 110, topBar_.getHeight(), juce::Justification::centredLeft);
 
     // bands
     const bool on = state_.getRawParameterValue("sgOn")->load() > 0.5f;
     g.setColour(kMuted);
     g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
-    g.drawText("4 BANDS: LEVEL, NOISE FLOOR, THRESHOLD AND HOW MUCH IS TURNED DOWN", graph_.getX() + 14, graph_.getY() + 8, 560, 16,
+    g.drawText("4-BAND EXPANDER    /    LEVEL    FLOOR    THRESHOLD    CUT", graph_.getX() + 14, graph_.getY() + 8, 560, 16,
                juce::Justification::left);
     g.setFont(juce::FontOptions(10.5f));
     {   // what the gate needs from the player, when it needs something; otherwise how to set a band by hand
@@ -304,7 +304,7 @@ void SmartGatePanel::paint(juce::Graphics& g)
     for (int k = 0; k < SmartGate::kBands; ++k)
     {
         const auto col = column(k);
-        g.setColour(kWell); g.fillRect(col);
+        g.setColour(kWell); g.fillRoundedRectangle(col,5.f);
 
         const float yN = yOf(shownNoise_[k]);
         g.setColour(kNoise.withAlpha(0.75f));
@@ -316,9 +316,15 @@ void SmartGatePanel::paint(juce::Graphics& g)
                        juce::Justification::centredLeft);
 
         const float lv = shownLevel_[k];
-        const float bw = std::min(50.0f, col.getWidth() * 0.32f);
-        g.setColour(kCyan.withAlpha(0.85f));
-        g.fillRect(juce::Rectangle<float>(col.getCentreX() - bw * 0.5f, yOf(lv), bw, col.getBottom() - yOf(lv)));
+        const float bw = std::min(36.0f, col.getWidth() * 0.24f);
+        for(float y=col.getBottom()-5.f; y>=col.getY(); y-=6.f)
+        {
+            const float t=(col.getBottom()-y)/col.getHeight();
+            auto c=kCyan.interpolatedWith(juce::Colour(0xff89ffca),t);
+            g.setColour(y+2.f>=yOf(lv)?c:c.withAlpha(.07f));
+            g.fillRoundedRectangle(col.getCentreX()-bw*.5f,y,bw,4.f,1.f);
+        }
+
 
         const float adj = bandAdj(k);
         const bool manual = std::abs(adj) >= 0.25f;
@@ -341,7 +347,7 @@ void SmartGatePanel::paint(juce::Graphics& g)
             g.fillRect(col.withHeight(h));
             g.setColour(juce::Colour(0xffe0e7ff));
             if (h > 14.0f)
-                g.drawText("turned down " + juce::String(cut, 1) + " dB", col.withHeight(h).toNearestInt(), juce::Justification::centred);
+                g.drawText("Reduction " + juce::String(cut, 1) + " dB", col.withHeight(h).toNearestInt(), juce::Justification::centred);
         }
         if (on && shownTone_[k] > 0.1f)
         {
@@ -360,7 +366,7 @@ void SmartGatePanel::paint(juce::Graphics& g)
                    juce::Rectangle<float>(col.getX(), col.getBottom() + 21.0f, col.getWidth(), 14.0f).toNearestInt(), juce::Justification::centred);
     }
 
-    // signal flow
+    if(flow_.isEmpty()) return;
     struct Step { const char* text; juce::Colour c; };
     const Step steps[] = { { "IN", juce::Colour(0xffcbd5e1) }, { "SPLIT IN 4", juce::Colour(0xffcbd5e1) },
                            { "EXPAND BELOW NOISE + THRESHOLD", juce::Colour(0xffcbd5e1) }, { "EVEN OUT", juce::Colour(0xffcbd5e1) },

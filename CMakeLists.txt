@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(TubForgeUnified VERSION 0.1.13 LANGUAGES C CXX)
+project(TubForgeUnified VERSION 0.2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -125,7 +125,7 @@ endif()
 
 # Offline bench of the REAL plugin processor (CPU use + output for null tests against the engine)
 juce_add_console_app(TubForgeBench PRODUCT_NAME "TubForgeBench")
-target_sources(TubForgeBench PRIVATE Tools/BenchMain.cpp Tools/UiTest.cpp Tools/GateTest.cpp Tools/GateBenchEntry.cpp Tools/ReverbTest.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp
+target_sources(TubForgeBench PRIVATE Tools/BenchMain.cpp Tools/UiTest.cpp Tools/AmpTest.cpp Tools/GateTest.cpp Tools/GateBenchEntry.cpp Tools/ReverbTest.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp
     Source/dsp/NamKernelAvx.cpp
     Source/gate/SmartGatePanel.cpp Source/tuner/TunerStrip.cpp Source/CapturesPanel.cpp
     Source/reverb/RoomIR.cpp Source/reverb/ReverbPanel.cpp)
@@ -168,3 +168,15 @@ target_compile_definitions(TubeForgeGate PUBLIC
 target_link_libraries(TubeForgeGate
     PRIVATE juce::juce_audio_utils
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags juce::juce_recommended_warning_flags)
+
+# JUCE's Windows resource rule omits Info.txt from its dependencies. Refresh
+# Explorer's file and product versions on incremental version bumps too.
+if(WIN32)
+    foreach(component IN ITEMS TubForge TubeForgeGate TubForgeBench)
+        if(TARGET ${component}_rc_lib)
+            get_target_property(rc_dir ${component} JUCE_GENERATED_SOURCES_DIRECTORY)
+            get_target_property(rc_info ${component} JUCE_INFO_FILE)
+            add_custom_command(OUTPUT "${rc_dir}/${component}_resources.rc" APPEND DEPENDS "${rc_info}")
+        endif()
+    endforeach()
+endif()

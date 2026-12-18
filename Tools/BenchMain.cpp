@@ -9,6 +9,7 @@
 #include "PluginEditor.h"
 #include "reverb/ReverbPanel.h"
 int runUiTest(int argc, char** argv);
+int runAmpTest(int argc, char** argv);
 int runGateTest(int argc, char** argv);
 int runSnapGate(int argc, char** argv);
 int runTunerTest(int argc, char** argv);
@@ -49,10 +50,20 @@ static int runSnap(char** argv)
     std::unique_ptr<juce::AudioProcessorEditor> ed(p.createEditor());
     ed->setVisible(true);
     ed->setSize(TubForgeAudioProcessorEditor::kViewW, TubForgeAudioProcessorEditor::kViewH);     // full size, whatever the screen
-    for (int i = 0; i < 900 && !(p.getCaptureStatus().startsWith("Ready") || p.getCaptureStatus().startsWith("Your riff")); ++i)          // riff search (waits up to 90 s)
+    for (int i = 0; i < 100 && !(p.getCaptureStatus().startsWith("Ready") || p.getCaptureStatus().startsWith("Your riff")); ++i)          // riff search (waits up to 90 s)
         juce::MessageManager::getInstance()->runDispatchLoopUntil(100);
     if (juce::SystemStats::getEnvironmentVariable("TF_SNAP_TAB", {}).isNotEmpty())
         p.loadPresetByName(presetFile.getFileNameWithoutExtension());     // README pictures: the status names the preset
+    if (auto action=juce::SystemStats::getEnvironmentVariable("TF_SNAP_BUTTON",{}); action.isNotEmpty())
+        for (auto* view:ed->getChildren())
+            for (auto* child:view->getChildren())
+                if (auto* button=dynamic_cast<juce::Button*>(child); button && (button->getButtonText()==action || button->getName().startsWith(action+" ")))
+                    button->onClick();
+    if (auto search=juce::SystemStats::getEnvironmentVariable("TF_SNAP_SEARCH",{}); search.isNotEmpty())
+        for (auto* view:ed->getChildren())
+            for (auto* child:view->getChildren())
+                if (auto* text=dynamic_cast<juce::TextEditor*>(child); text && text->isVisible())
+                    text->setText(search);
     juce::MessageManager::getInstance()->runDispatchLoopUntil(1500);
     {   // play 2.3 s of the DI through the plugin so the tuner and the meters show something
         juce::AudioFormatManager fm; fm.registerBasicFormats();
@@ -158,8 +169,255 @@ int main(int argc, char** argv)
         return 2;
     }
     juce::ScopedJuceInitialiser_GUI juceInit;
+    if (juce::String(argv[1])=="--folders-test")
+    {
+        TubForgeAudioProcessor p;
+        const auto stock=juce::String(argv[2]), mine=juce::String(argv[3]);
+        juce::String first,second;
+        for (const auto& e:p.listPresets())
+        {
+            if(e.presetKey==stock) first=e.section;
+            if(e.presetKey==mine) second=e.section;
+        }
+        if(first.isEmpty() || second.isEmpty() || first==second || p.resolvePreset("../escape").existsAsFile()) return 31;
+        if(!p.loadPresetByName(stock) || p.getCurrentPresetName()!=stock) return 32;
+        auto a=p.getActiveProfileCopy().officialNam.modelName;
+        if(!p.loadPresetByName(mine) || p.getCurrentPresetName()!=mine) return 33;
+        auto b=p.getActiveProfileCopy().officialNam.modelName;
+        std::cout<<first<<" / "<<a<<" and "<<second<<" / "<<b<<std::endl;
+        return a!=b ? 0 : 34;
+    }
+    if (juce::String(argv[1])=="--library-test")
+    {
+        using P=TubForgeAudioProcessor;
+        // This test only runs in a fresh isolated bench folder.
+        if(!juce::SystemStats::getEnvironmentVariable("TUBFORGE_DOCS_FOLDER",{}).startsWith("TubeForgeBenchLibrary")
+           || !P::userFiles(true).isEmpty() || !P::userFiles(false).isEmpty()) return 60;
+        juce::File src{juce::String(argv[2])};
+        for(bool cab:{false,true})
+        {
+            auto file=src.getChildFile(cab?"test.wav":"test.nam");
+            auto other=src.getChildFile("second").getChildFile(file.getFileName());
+            auto added=P::importGear({file,file,other,src.getChildFile("broken"+file.getFileExtension())},cab);
+            std::cout<<added.message<<std::endl;
+            if(added.added!=2 || added.duplicates!=1 || added.skipped!=1) return 61;
+            if(!added.first.hasIdenticalContentTo(file)) return 62;
+            const auto folder=added.first.getSiblingFile("High gain").getChildFile("Dark");
+            folder.createDirectory();
+            const auto nested=folder.getChildFile(file.getFileName());
+            if(!added.first.moveFileTo(nested)) return 63;
+            if(!P::includeInMatching(nested,false) || P::includedInMatching(nested)) return 64;
+            auto gear=cab?P::listCabinets():P::listAmpCaptures();
+            auto item=std::find_if(gear.begin(),gear.end(),[&](const auto& e){return e.file==nested;});
+            if(item==gear.end() || !item->usable || item->section.isEmpty()) return 65;
+        }
+        auto p=std::make_unique<P>();
+        p->setPlayConfigDetails(2,2,48000,32); p->prepareToPlay(48000,32);
+        std::unique_ptr<juce::AudioProcessorEditor> ed(p->createEditor());
+        ed->setSize(880,728); ed->setVisible(true);
+        for(auto* view:ed->getChildren())
+            if(auto* drop=dynamic_cast<juce::FileDragAndDropTarget*>(view))
+            {
+                for(bool cab:{false,true})
+                {
+                    auto path=src.getChildFile(cab?"test.wav":"test.nam").getFullPathName();
+                    drop->filesDropped({path},cab?510:320,220);
+                    juce::MessageManager::getInstance()->runDispatchLoopUntil(700);
+                    if(P::userFiles(cab).size()!=2) return 66;
+                    const auto prof=p->getActiveProfileCopy();
+                    const auto name=juce::String(cab?prof.cabModelName:prof.officialNam.modelName);
+                    std::cout<<name<<std::endl;
+                    if(!name.contains("High gain/Dark/test")) return 67;
+                    auto img=ed->createComponentSnapshot(ed->getLocalBounds());
+                    juce::FileOutputStream stream(src.getChildFile(cab?"cab.png":"amp.png"));
+                    stream.setPosition(0); stream.truncate();
+                    juce::PNGImageFormat().writeImageToStream(img,stream);
+                }
+                auto find=[&](int kind,juce::String query,juce::String expected){
+                    for(auto* c:view->getChildren())
+                        if(auto* card=dynamic_cast<RigCard*>(c);card && card->kind==kind && card->title.isNotEmpty()) card->onClick();
+                    // Two personal files, one nested, must precede two stock results.
+                    int count=0;
+                    bool nested=false;
+                    for(auto* c:view->getChildren())
+                        if(auto* card=dynamic_cast<RigCard*>(c);card && card->title.isEmpty() && card->isVisible()){
+                            if(card->imported!=(card->getX()<440)) return false;
+                            if(card->imported && card->note.contains("Dark")) nested=true;
+                            ++count;
+                        }
+                    if(count!=4 || !nested) return false;
+                    for(auto* c:view->getChildren())
+                        if(auto* text=dynamic_cast<juce::TextEditor*>(c);text && text->isVisible()) text->setText(query);
+                    juce::MessageManager::getInstance()->runDispatchLoopUntil(150);
+                    for(auto* c:view->getChildren())
+                        if(auto* card=dynamic_cast<RigCard*>(c);card && card->title.isEmpty() && card->isVisible()
+                           && (card->model+" "+card->note).containsIgnoreCase(expected)) return !card->imported;
+                    return false;
+                };
+                if(!find(RigCard::Amp,"clean amps","clean") || !find(RigCard::Amp,"distorted","rock") || !find(RigCard::Amp,"metal","high gain")
+                    || !find(RigCard::Cabinet,"BG412S","BG412S")) return 70;
+                std::cout<<"Import order, folder badges, stock badge reset and searches passed"<<std::endl;
+                return p->saveProfileToFile(src.getChildFile("library.tubforge"))?0:68;
+            }
+        return 69;
+    }
+    if (juce::String(argv[1])=="--lights-test")
+    {
+        auto p=std::make_unique<TubForgeAudioProcessor>();
+        p->setPlayConfigDetails(2,2,48000,32);
+        p->prepareToPlay(48000,32);
+        if(!p->loadProfileFromFile(juce::File(juce::String(argv[2])))) return 50;
+        auto set=[&](const char* id,float v){auto* q=p->apvts.getParameter(id);q->setValueNotifyingHost(q->convertTo0to1(v));};
+        set("limiter",1); set("limBefore",1); set("rigDrive",2);
+        std::unique_ptr<juce::AudioProcessorEditor> ed(p->createEditor());
+        ed->setVisible(true);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(200);
+        std::array<RigCard*,7> board{};
+        for(auto* view:ed->getChildren())
+            for(auto* child:view->getChildren())
+                if(auto* card=dynamic_cast<RigCard*>(child); card && card->title.isNotEmpty())
+                    board[size_t(card->kind)]=card;
+        constexpr const char* ids[]{"sgOn","driveOn","ampOn","cabEnabled","eqOn","rvOn","limOn"};
+        for(size_t i=0;i<board.size();++i)
+        {
+            auto* card=board[i];
+            if(!card || !card->isVisible() || card->getComponentAt(13,14)!=&card->power
+               || card->getComponentAt(card->getWidth()/2,14)!=card) return 51;
+            auto* other=board[(i+1)%board.size()];
+            if(!other) return 52;
+            other->onClick();
+            auto* param=p->apvts.getRawParameterValue(ids[i]);
+            const float initial=param->load();
+            for(int j=0;j<2;++j){
+                card->power.triggerClick();
+                juce::MessageManager::getInstance()->runDispatchLoopUntil(180);
+                if(!other->selected || card->selected || !card->isVisible() ||
+                   card->power.getToggleState()!=(param->load()>.5f) ||
+                   (initial==param->load())!=(j==1)) return 53;
+            }
+            std::cout<<ids[i]<<" toggle and restore passed"<<std::endl;
+        }
+        for(int layout=0;layout<3;++layout)
+        {
+            set("limiter",layout==0?0.f:1.f);
+            set("limBefore",layout==2?1.f:0.f);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil(200);
+            for(auto* card:board)
+            {
+                if(!card->isVisible()) continue;
+                auto bounds=card->headingBounds();
+                if(bounds.intersects(card->power.getBounds()) || bounds.getCentreX()!=card->getWidth()/2
+                   || bounds.getBottom()>24 || bounds.getWidth()<=0) return 55;
+                for(auto* next:board)
+                    if(next!=card && next->isVisible() && next->getBounds().intersects(card->getBounds())) return 56;
+            }
+            std::cout<<"Layout "<<layout<<" centred, no overlap"<<std::endl;
+        }
+        board[RigCard::Amp]->onClick();
+        auto image=ed->createComponentSnapshot(ed->getLocalBounds());
+        juce::FileOutputStream stream{juce::File(juce::String(argv[3]))};
+        stream.setPosition(0); stream.truncate();
+        return juce::PNGImageFormat().writeImageToStream(image,stream)?0:54;
+    }
+    if (juce::String(argv[1])=="--hot-test")
+    {
+        // Render the same hard low-string attack at two output trims. The former
+        // 0.94 discontinuity broke proportionality before the linked limiter.
+        auto render=[&](float trim,bool limit,bool bypass,std::vector<float>& out) {
+            auto proc=std::make_unique<TubForgeAudioProcessor>();
+            auto& p=*proc;
+            p.setPlayConfigDetails(2,2,48000,32);
+            p.prepareToPlay(48000,32);
+            if(!p.loadProfileFromFile(juce::File(juce::String(argv[2])))) return false;
+            auto set=[&](const char* id,float value){
+                auto* param=p.apvts.getParameter(id);
+                param->setValueNotifyingHost(param->convertTo0to1(value));
+            };
+            set("outputDb",trim); set("sgOn",0); set("rvOn",0); set("limBefore",0);
+            set("limiter",1); set("limOn",limit?1.f:0.f); set("limCeiling",-1);
+            if(bypass) for(auto id:{"ampOn","cabEnabled","driveOn","eqOn"}) set(id,0);
+            juce::AudioBuffer<float> b(2,32);
+            juce::MidiBuffer midi;
+            for(int k=0;k<750;k++){
+                for(int i=0;i<32;i++){
+                    const double t=(32*k+i)/48000.;
+                    const float di=float(.98*std::sin(2*juce::MathConstants<double>::pi*61.74*t)*std::exp(-2*t));
+                    b.setSample(0,i,di); b.setSample(1,i,di);
+                    if(bypass) out.push_back(di);
+                }
+                p.processBlock(b,midi);
+                const auto db=20*std::log10(b.getMagnitude(0,32)+1e-5f);
+                if(std::abs(db-p.getOutputLevelDb())>.001f) return false;
+                for(int i=0;i<32;i++){
+                    float y=b.getSample(0,i);
+                    if(!std::isfinite(y) || (bypass && std::abs(y-out[size_t(32*k+i)])>.0001f)) return false;
+                    if(!bypass) out.push_back(y);
+                }
+            }
+            return true;
+        };
+        std::vector<float> a,b,c,d;
+        if(!render(0,false,false,a)||!render(12,false,false,b)||!render(12,true,false,c)||!render(0,false,true,d)) return 40;
+        float error=0,peak=0,limited=0;
+        for(size_t i=0;i<a.size();++i){
+            error=std::max(error,std::abs(a[i]*juce::Decibels::decibelsToGain(12.f)-b[i]));
+            peak=std::max(peak,std::abs(b[i]));
+            limited=std::max(limited,std::abs(c[i]));
+        }
+        std::cout<<"48 kHz / 32 frames, peak "<<peak<<", gain error "<<error<<", limited "<<limited<<std::endl;
+        return peak>.94f && error<.001f && limited<=.89126f ? 0 : 41;
+    }
+    if (juce::String(argv[1])=="--rig-test")
+    {
+        TubForgeAudioProcessor p;
+        p.prepareToPlay(48000,512);
+        if(!p.loadPresetByName("Killswitch Engage - Atonement (I Am Broken Too)")) return 10;
+        auto cabs=p.listCabinets();
+        if(cabs.size()<30 || p.listAmpCaptures().size()<40) return 11;
+        for(auto& c:cabs) if(!p.loadCustomCabIrFile(c.file)) return 12;
+        auto set=[&](const char* id,float v){auto* q=p.apvts.getParameter(id);q->setValueNotifyingHost(q->convertTo0to1(v));};
+        juce::File f{juce::String(argv[3])};
+        // A fit from the Python engine contains native pedal controls only.
+        auto fit=juce::JSON::parse(p.resolvePreset("Killswitch Engage - Atonement (I Am Broken Too)"));
+        auto* obj=fit.getDynamicObject();
+        if (!obj) return 18;
+        obj->removeProperty("rigParameters");
+        obj->setProperty("rigDrive",2); obj->setProperty("pedalGain",.12);
+        obj->setProperty("pedalTone",.87); obj->setProperty("pedalLevel",.68);
+        obj->setProperty("eq100",-.4);
+        auto matches=[&]{
+            auto get=[&](const char* id){return p.apvts.getRawParameterValue(id)->load();};
+            return std::abs(get("eq100")+.4f)<.001f && get("rigDrive")==2 && std::abs(get("pedalGain")-.12f)<.001f
+                && std::abs(get("pedalTone")-.87f)<.001f && std::abs(get("pedalLevel")-.68f)<.001f;
+        };
+        if(!f.replaceWithText(juce::JSON::toString(fit)) || !p.loadProfileFromFile(f) || !matches()) return 19;
+        set("limBefore",1); set("eq250",2);
+        if(!p.loadCustomCabIrFile(cabs.back().file) || !matches()) return 20;
+        if(!p.saveProfileToFile(f)) return 13;
+        set("rigDrive",0); set("pedalGain",1); set("pedalTone",0); set("pedalLevel",0);
+        if(!p.loadProfileFromFile(f) || !matches()) return 14;
+        tubforge::RigEffects fx;
+        fx.limiting=true; fx.ceiling=.8f; fx.release=.05f;
+        float l[]{4,-1},r[]{2,-8};
+        fx.limit(l,r,2);
+        if(std::abs(l[0]-.8f)>.00001 || std::abs(r[0]-.4f)>.00001 || std::abs(r[1]+.8f)>.00001) return 15;
+        std::cout<<"Cabinet bank, state and linked limiter passed"<<std::endl;
+        if(argc>4){
+            juce::String err;
+            if(!p.loadDiFile(juce::File(juce::String(argv[2])),err)) return 16;
+            auto current=p.getActiveProfileCopy();
+            p.startTrainAmp({},juce::String(current.officialNam.modelName));
+            while(p.isCapturing()) juce::Thread::sleep(200);
+            std::cout<<p.getCaptureStatus()<<std::endl;
+            auto result=p.getActiveProfileCopy();
+            if(!p.getCaptureStatus().startsWith("Trained") || !result.noiseTrained || result.cabModelName!=current.cabModelName) return 17;
+        }
+        return 0;
+    }
     if (juce::String(argv[1]) == "--reverb-test")
         return runReverbTest(argc, argv);
+    if (juce::String(argv[1]) == "--amp-test")
+        return runAmpTest(argc, argv);
     if (juce::String(argv[1]) == "--ui-test")
         return runUiTest(argc, argv);
     if (juce::String(argv[1]) == "--gate-di")
