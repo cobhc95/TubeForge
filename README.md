@@ -53,7 +53,7 @@ Setup reuses runtime 3 if it is installed. Otherwise it checks for `TubeForge-Ru
 
 ### 🔄 Updating later
 
-**Upgrading from 0.1.13 to 0.2.0 requires runtime 3.** Close your DAW and TubeForge. Run the latest Setup and it will fetch runtime 3 if needed. Your personal captures and presets are kept. Once runtime 3 is installed, updates that use the same runtime only need Setup. See the [changelog](CHANGELOG.md) for details.
+**0.2.1 uses the same runtime 3 as 0.2.0.** Close your DAW and TubeForge. Run the latest Setup and it will fetch runtime 3 if needed. Your personal captures and presets are kept. Once runtime 3 is installed, updates that use the same runtime only need Setup. See the [changelog](CHANGELOG.md) for details.
 
 ### 🆘 Something went wrong?
 
@@ -79,6 +79,16 @@ Click the **light** at the top left of a pedal to bypass or enable it without ch
 Use the arrows to page through amps and cabinets. The gate feeds a single drive before the amp. Match EQ follows the cabinet. Use **+** after Reverb to add the stereo sample-peak limiter. Moving it before Reverb lets the room exceed the limiter ceiling.
 
 To train an original tone, choose an amp and cabinet, set the drive, open **Amp** and record or load a DI with playing and a quiet stretch. Start noise training there. TubeForge adapts a copy of the neural amp, checks the tone on soft and loud playing and saves a new preset if it passes. The cabinet stays fixed. The four-band expander is separate.
+
+### Match your input
+
+Select **Amp → Calibrate 5s** and play several hard chords at your usual interface gain. The meter uses the second-highest quarter-second peak across five seconds. It rejects near-clipping and very quiet takes. Stock rigs start with **Match input** checked but use zero correction until you calibrate. The −10 dBFS target estimates a hard strum across the stock takes. Adjust it if needed. A recording cannot reveal the maximum your guitar could have produced.
+
+TubeForge reduces half of any excess in dB, capped at 6 dB. It never boosts. The trim stays fixed while you play. Editing the rig locks that trim and clears the check. **Reset** removes it. Your last calibration follows stock presets in the same instance. Saved user presets use a fixed trim. The separate **IN** and **OUT** sliders control the rig before the gate and after reverb, ahead of a final limiter. Double-click for unity. Recording and calibration see the original DI.
+
+### Choose the recorded side
+
+**Average**, **Left** and **Right** recall different cabinet corrections, Match EQ settings and graphs for the same amp and drive. Average combines spectral power. It does not isolate a third guitarist in the centre. The selector stays on Average for mono or closely matching spectra. Changing sides replaces the six EQ trims, so save any edits you want to keep. Older presets show Single until rematched.
 
 ### Find your amps and cabinets
 
@@ -141,7 +151,7 @@ Since 0.1.9 the engine also looks after what the match percentage does not show:
 - **A steadier cab in the lows.** If your DI does not play the record's notes, the cab is matched no finer than 1/3 octave below 300 Hz. A finer match there writes the difference between the two sets of notes into the cab as peaks and notches.
 - **Top closed where it is only fizz.** Above 5 to 6 kHz the engine compares how much of the record's guitar is real harmonics with how much of the capture's is, and closes the cab's top by the difference (4 dB on the development song).
 - **Cab resolution.** The matched cab follows the record in steps of 1/24 octave (`--cab-smooth 24`), which keeps a speaker's narrow resonances. On the test song it raised the match from 96.0 % to 97.1 % against 1/12 octave; a real cab response with a gentle correction (`--real-cab`) scored lower (92.3 %).
-- **What the match percentage counts.** Every difference from 80 Hz to 4.5 kHz. From there to 7.5 kHz only what the capture has more than the record: the engine closes the top on purpose, and a cut puts nothing wrong into the sound, while an addition does.
+- **Reading the score.** New captures compare tone and broadband grit over the take and in two-second sections. When enough attacks line up across multiple sections, the score also compares short note windows and how they decay. Otherwise the graph says Sections only. The percentage is a diagnostic on the training performance, not a measure of perceived identity. Legacy Spectrum scores use a different calculation.
 - **Notes and floor.** A band can reach the record's level with fewer notes and more noise-like floor between them. Every capture reports, for 1.5 to 6 kHz, how far its notes fall short of the record's and how much floor it adds (`topParts` in the preset, and in the engine's log).
 
 ## Smart Gate

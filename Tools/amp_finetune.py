@@ -162,7 +162,15 @@ def finetune(nam_json, x_model_rate, target_model_rate, weights_mask, cab_ir_mod
             M2 = 10 * torch.log10(torch.einsum("mf,bft->bmt", fb, _stft_pow(wet2, n_fft, hop)) + 1e-9).mean((0, 2))
             d = (M2 - M2.mean()) - My_global
             anc_l = d.abs().mean()
-        loss = mel_l + tex_w * tex_l + reg * reg_l + anchor_w * anc_l
+        # High gain can match the average spectrum but leave broadband grit
+        # between harmonics. Compare the median bin power to the guitar body
+        # across aligned excerpts. Avoid boosting a dark or filtered stem.
+        def grit(power):
+            body = power[:, (freqs >= 250) & (freqs < 1000)].mean((1, 2))
+            upper = power[:, (freqs >= 2500) & (freqs < 4500)].median(1).values.mean(1)
+            return 10 * torch.log10((upper + 1e-10) / (body + 1e-10))
+        excess = (grit(Pw) - grit(Py) - .25).clamp(0, 4).mean()
+        loss = mel_l + tex_w * tex_l + reg * reg_l + anchor_w * anc_l + .22 * excess
         opt.zero_grad(); loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         opt.step()

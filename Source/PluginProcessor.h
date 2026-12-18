@@ -6,6 +6,7 @@
 #include "dsp/AmpProfile.h"
 #include "dsp/TubeAmpEngine.h"
 #include "dsp/RigEffects.h"
+#include "dsp/InputMatch.h"
 #include "dsp/ToneMatcher.h"
 #include "gate/SmartGateParams.h"
 #include "reverb/RoomReverb.h"
@@ -30,7 +31,7 @@ struct WaveformPeaks
     double seconds = 0.0;
 };
 
-class TubForgeAudioProcessor : public juce::AudioProcessor
+class TubForgeAudioProcessor : public juce::AudioProcessor, private juce::AudioProcessorValueTreeState::Listener
 {
 public:
     TubForgeAudioProcessor();
@@ -171,6 +172,7 @@ public:
     static constexpr const char* kDefaultPresetName = "stock:Killswitch Engage - Atonement (I Am Broken Too)";
     bool loadPresetByName(const juce::String& name);
     juce::String getCurrentPresetName() const;
+    bool selectMatchVoice(int index);
 
     // Programs: the whole program in one file (every knob of every tab, the amp and its preset name, the learned
     // gate noise), in Documents\TubeForge\Programs.  Separate from the amp presets: picking an amp changes the amp only.
@@ -197,6 +199,14 @@ public:
     // Tuner: copies the newest n samples of the DI (before the gate) into dst; returns n, or 0 if not enough yet
     int readTunerInput(float* dst, int n) const noexcept;
 
+    std::atomic<float>* mainInput_=nullptr;
+    std::atomic<float>* mainOutput_=nullptr;
+    juce::SmoothedValue<float> inTrim_,outTrim_;
+    std::atomic<bool> voiceCabDirty_{false};
+    tubforge::InputMatch inputMatch;
+    void parameterChanged(const juce::String&,float) override { inputMatch.edited(); }
+    void storeInputMatch(juce::XmlElement&) const;
+    void restoreInputMatch(const juce::XmlElement&);
     juce::AudioProcessorValueTreeState apvts;
 
     // Reverb (Reverb tab): the last stage, after the amp; off by default

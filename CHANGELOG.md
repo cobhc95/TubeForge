@@ -1,5 +1,13 @@
 # TubeForge changelog
 
+## 0.2.1
+
+- Calibrate the input with five seconds of hard strums. Stock presets use a conservative, adjustable target. The correction stays fixed during play, never adds gain and cuts by at most 6 dB. Manual IN and OUT controls stay visible on the pedalboard.
+- Retrain the five stock neural amps and fit separate Average, Left and Right cabinet corrections and editable Match EQ settings. Switch sides beside the preset name. Mono and similar sides use Average.
+- Compare multiple sections, upper-mid noise and aligned note attacks when available. All five stock presets have section scores. Only *Waking the Demon* had enough aligned attacks for a note comparison. Scores from earlier versions used a different method.
+- Retain the stereo channels in the local guitar estimator. Old mono stems remain mono. Use the original stereo recording for a new capture to recover the side options.
+- Setup reuses runtime 3. The release workflow verifies the existing runtime and uploads it before Setup in a GitHub Actions draft.
+
 ## 0.2.0
 
 ### Pedalboard and controls

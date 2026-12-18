@@ -192,7 +192,8 @@ void SpectrumDisplayComponent::paint(juce::Graphics& g)
                juce::Justification::right);
     g.setColour(kTextMuted);
     g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
-    g.drawText("MATCH", static_cast<int>(r.getRight() - 112), static_cast<int>(r.getY() + 28), 100, 12, juce::Justification::right);
+    const juce::String rating=profile_.voiceCount ? (profile_.matchedNotes>0 ? "NOTES + SECTIONS" : "SECTIONS ONLY") : "SPECTRUM";
+    g.drawText(rating, static_cast<int>(r.getRight() - 112), static_cast<int>(r.getY() + 28), 100, 12, juce::Justification::right);
 }
 
 //==============================================================================
@@ -476,6 +477,18 @@ TubForgeMainView::TubForgeMainView(TubForgeAudioProcessor& p)
     addAndMakeVisible(recordDiBtn_);
     addAndMakeVisible(browseTargetBtn_);
     addAndMakeVisible(presetBox_);
+    addAndMakeVisible(voiceBox_);
+    voiceBox_.addItem("Average",1);
+    voiceBox_.addItem("Left",2);
+    voiceBox_.addItem("Right",3);
+    voiceBox_.setTextWhenNothingSelected("Single");
+    voiceBox_.setTooltip("Select a guitar tone from the recording. Recalls its cabinet correction and six EQ settings. Audio stays centred.");
+    voiceBox_.onChange=[this]{
+        if(processor_.selectMatchVoice(voiceBox_.getSelectedId()-1)) {
+            spectrumDisplay_.setProfile(processor_.getActiveProfileCopy());
+            spectrumDisplay_.repaint();
+        }
+    };
     addAndMakeVisible(captureBtn_);
     addAndMakeVisible(savePresetBtn_);
     addAndMakeVisible(loadPresetBtn_);
@@ -716,6 +729,47 @@ TubForgeMainView::TubForgeMainView(TubForgeAudioProcessor& p)
     swap_.onClick=[this]{ setParam("limBefore",before_?0.f:1.f); refreshRig(); };
     train_.onClick=[this]{
         for (auto& a:amps_) if(a.name==ampName_ && a.usable){ processor_.startTrainAmp(a.file,a.name); break; }
+    };
+    for(auto* trim:{&masterIn_,&masterOut_}) {
+        addAndMakeVisible(*trim);
+        trim->setSliderStyle(juce::Slider::LinearHorizontal);
+        trim->setTextBoxStyle(juce::Slider::TextBoxRight,false,61,22);
+        trim->setTextValueSuffix(" dB");
+        trim->setDoubleClickReturnValue(true,0);
+        trim->setTooltip(trim==&masterIn_ ? "Manual input before the gate and drive. Recording and calibration use raw DI."
+                                        : "Manual rig output after reverb and before a final limiter. Double-click for unity.");
+    }
+    using TrimAttachment=juce::AudioProcessorValueTreeState::SliderAttachment;
+    masterInAtt_=std::make_unique<TrimAttachment>(processor_.apvts,"masterIn",masterIn_);
+    masterOutAtt_=std::make_unique<TrimAttachment>(processor_.apvts,"masterOut",masterOut_);
+    addAndMakeVisible(inputMatch_);
+    addAndMakeVisible(calibrate_);
+    addAndMakeVisible(resetTrim_);
+    addAndMakeVisible(calibrationInfo_);
+    addAndMakeVisible(inputTarget_);
+    for(int db=3;db<=18;++db) inputTarget_.addItem("Target -"+juce::String(db)+" dBFS",db);
+    inputTarget_.setTooltip("Estimated hard-strum peak, not a guitar limit. Pick a less negative target for less attenuation.");
+    inputTarget_.onChange=[this]{
+        auto& m=processor_.inputMatch;
+        m.reference.store(-float(inputTarget_.getSelectedId()));
+        if(m.enabled.load()) m.apply();
+        calibrationError_=0;
+    };
+    calibrationInfo_.setColour(juce::Label::textColourId,kTextPrimary);
+    calibrationInfo_.setFont(juce::FontOptions(13.f));
+    inputMatch_.setTooltip("Use your hard-strum measurement for this rig. Editing locks the current trim. Reset removes it.");
+    calibrate_.setTooltip("Play several hard chords for five seconds. Reduces half the excess above target, up to 6 dB. Never boosts.");
+    resetTrim_.setTooltip("Remove the current pre-drive trim. Your last measurement stays available for other stock presets.");
+    resetTrim_.onClick=[this]{ processor_.inputMatch.reset(); calibrationError_=0; };
+    inputMatch_.onClick=[this]{
+        auto& m=processor_.inputMatch;
+        calibrationError_=0;
+        if(inputMatch_.getToggleState()) m.apply(); else m.reset();
+    };
+    calibrate_.onClick=[this]{
+        auto& m=processor_.inputMatch;
+        calibrationError_=0;
+        if(m.request.load()) m.cancel(); else m.start();
     };
     train_.setTooltip("Record or browse a dry guitar take. Train the selected amp through this cabinet without loading a song.");
     showTab(int(processor_.apvts.state.getProperty("uiTab",0)));
@@ -1088,6 +1142,27 @@ void TubForgeMainView::refreshPresetList()
 void TubForgeMainView::timerCallback()
 {
     processor_.freeRetiredPreviews();
+    {
+        auto& m=processor_.inputMatch;
+        const int result=m.finish();
+        if(result) calibrationError_=result<0 ? result : 0;
+        const bool running=m.request.load()!=0, active=m.enabled.load();
+        inputMatch_.setToggleState(active,juce::dontSendNotification);
+        calibrate_.setButtonText(running ? "Cancel" : "Calibrate 5s");
+        calibrate_.setEnabled(running || (!processor_.isRecordingDi() && !processor_.isCapturing()));
+        inputTarget_.setSelectedId(juce::roundToInt(-m.reference.load()),juce::dontSendNotification);
+        inputTarget_.setEnabled(!running);
+        const auto db=[](float n){return juce::String(n,1)+" dB";};
+        juce::String text;
+        if(running) text="Strum several hard chords now   "+juce::String((20-m.progress.load()+3)/4)+" s";
+        else if(calibrationError_==-2) text="Near clipping. Lower interface gain and retry.";
+        else if(calibrationError_==-1) text="Too quiet. Retry with several hard chords.";
+        else if(active && m.measured.load()==0) text="Strum hard chords during calibration. Trim 0 dB.";
+        else if(active) text="Peak "+db(m.measured.load())+"FS    50% trim "+db(m.trim.load());
+        else if(m.trim.load()!=0) text="Fixed input trim "+db(m.trim.load())+"    Reset to remove";
+        else text="Manual input    Calibrate to tame hot signals.";
+        calibrationInfo_.setText(text,juce::dontSendNotification);
+    }
     bool refreshProfile = false;
     if (--presetRefreshCountdown_ <= 0)          // about once a second: pick up new captures and saved presets
     {
@@ -1158,6 +1233,8 @@ void TubForgeMainView::timerCallback()
     {
         auto prof = processor_.getActiveProfileCopy();
         spectrumDisplay_.setProfile(prof);
+        voiceBox_.setEnabled(prof.voiceCount==3);
+        voiceBox_.setSelectedId(prof.voiceCount?prof.matchVoice+1:0,juce::dontSendNotification);
         auto name=juce::String(prof.officialNam.modelName);
         auto cabTitle=juce::String(prof.cabModelName);
         if((block_==RigCard::Amp && ampName_!=name)||(block_==RigCard::Cabinet && cabName_!=cabTitle))
@@ -1258,17 +1335,19 @@ void TubForgeMainView::paint(juce::Graphics& g)
     if(libraryOpen_) return;
     g.setColour(kBorderCol);
     g.fillRect(20,228,830,3);
-    auto status=juce::Rectangle<int>(16,299,848,26);
+    auto status=juce::Rectangle<int>(16,299,501,26);
     g.setColour(kPanelBg);
     g.fillRoundedRectangle(status.toFloat(),4);
     if(processor_.isCapturing())
     {
         g.setColour(kAccentOrange.withAlpha(.36f));
-        g.fillRoundedRectangle(status.toFloat().withWidth(848*captureProgress_),4);
+        g.fillRoundedRectangle(status.toFloat().withWidth(status.getWidth()*captureProgress_),4);
     }
     g.setColour(kTextPrimary);
     g.setFont(juce::FontOptions(12.f));
     g.drawText(noticeTicks_>0?gearNotice_:statusText_,status.reduced(8,0),juce::Justification::centredLeft);
+    g.drawText("IN",519,299,24,26,juce::Justification::centred);
+    g.drawText("OUT",685,299,33,26,juce::Justification::centred);
     if(!matching_ && block_!=RigCard::Gate && block_!=RigCard::Reverb)
     {
         g.setColour(kPanelBg);
@@ -1308,9 +1387,12 @@ void TubForgeMainView::resized()
     const bool limiting=edit&&block_==RigCard::Limiter;
     const bool input=main&&(matching_||amp);
     gateShown_=!input;
+    place(masterIn_,main,543,299,141,26);
+    place(masterOut_,main,718,299,146,26);
     place(match_,main,16,126,182,28);
     match_.setButtonText(matching_?"Close match":"Match song");
-    place(presetBox_,main,16,91,437,29);
+    place(presetBox_,main,16,91,330,29);
+    place(voiceBox_,main,352,91,101,29);
     place(loadPresetBtn_,main,204,126,67,28);
     place(savePresetBtn_,main,277,126,67,28);
     place(spectrumDisplay_,main,463,56,403,101);
@@ -1352,6 +1434,11 @@ void TubForgeMainView::resized()
     place(remove_,limiting,769,334,95,28);
     for(int i=0;i<4;++i)
         place(models_[i],browse&&!limiting,16+i*214,372,206,113);
+    place(inputMatch_,amp,24,683,129,29);
+    place(calibrate_,amp,159,683,119,29);
+    place(inputTarget_,amp,287,683,144,29);
+    place(calibrationInfo_,amp,435,683,336,29);
+    place(resetTrim_,amp,775,683,78,29);
     place(train_,amp,665,517,199,31);
     place(browseDiBtn_,input,matching_?16:401,matching_?433:517,110,31);
     place(recordDiBtn_,input,matching_?132:517,matching_?433:517,140,31);

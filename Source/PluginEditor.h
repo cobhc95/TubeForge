@@ -129,7 +129,7 @@ private:
     juce::TextButton pasteSong_ { "Paste" };
     juce::ComboBox targetModeBox_;                  // what the song is: auto detect, full mix, isolated amp track
     juce::ComboBox engineModeBox_;                  // Pro NAM + RoFormer, or the fast built-in matcher
-    juce::ComboBox presetBox_;
+    juce::ComboBox presetBox_, voiceBox_;
     juce::StringArray presetNames_;
     int presetRefreshCountdown_ = 0;
 
@@ -162,6 +162,13 @@ private:
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>,15> fxAtt_;
     std::vector<TubForgeAudioProcessor::CaptureEntry> amps_, cabinets_, visibleGear_;
     juce::TextButton match_{"Match song"}, library_{"Library"}, prev_{"<"}, next_{">"}, add_{"+"};
+    juce::ToggleButton inputMatch_{"Match input"};
+    juce::TextButton calibrate_{"Calibrate 5s"}, resetTrim_{"Reset"};
+    juce::Slider masterIn_,masterOut_;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> masterInAtt_,masterOutAtt_;
+    juce::ComboBox inputTarget_;
+    juce::Label calibrationInfo_;
+    int calibrationError_=0;
     juce::TextButton swap_{"Move before reverb"}, remove_{"Remove"}, train_{"Train on my noise"};
     juce::Label section_, pageLabel_;
     int block_=RigCard::Amp, page_=0, lastDrive_=2;

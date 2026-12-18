@@ -336,7 +336,7 @@ def run_nam_audio(nam_path: str, x_audio: np.ndarray, sr: int, input_gain_db: fl
 # ==============================================================================
 # 2. Universal Audio Loader & BS-Roformer-SW Guitar Isolation (with caching)
 # ==============================================================================
-ENGINE_VERSION = "0.2.0-modular"
+ENGINE_VERSION = "0.2.1-modular"
 
 
 def save_capture_source(path, di, song, stem, sr, meta):
@@ -388,7 +388,7 @@ def load_any_audio(path: str):
         return data, int(sr)
 
 
-def stereo_guitar_estimate(audio, sr):
+def stereo_guitar_estimate(audio, sr, preserve_channels=False):
     """Attenuate centred sources and short transients, preserving the panned guitar's phase."""
     from scipy.ndimage import median_filter, uniform_filter
     from scipy.signal import stft, istft
@@ -415,6 +415,9 @@ def stereo_guitar_estimate(audio, sr):
     burst = median_filter(mag, size=(13,1))
     tone = .22 + .78*held**2/(held**2+burst**2+1.e-15)
     band = 1/np.sqrt((1+(68/np.maximum(1,f))**6)*(1+(f/9000)**6))
+    if preserve_channels and audio.ndim==2 and audio.shape[1]>1:
+        mask=spatial*tone*band[:,None]
+        return np.column_stack([istft(ch*mask, **params)[1][:len(left)] for ch in (a,b)]).astype(np.float32)
     _, estimate = istft(x*spatial*tone*band[:,None], **params)
     return estimate[:len(left)].astype(np.float32)
 
@@ -446,11 +449,11 @@ def separate_guitar_bs_roformer(song_path: str, song_audio: np.ndarray, sr: int,
     if not all(os.path.isfile(os.path.join(model_dir, file)) for file in
                ("BS-Roformer-SW.ckpt", "BS-Roformer-SW.yaml", "download_checks.json")):
         emit_progress(12, "Estimating guitar from stereo position and sustained notes...")
-        cache_wav = explicit_cache or os.path.join(cache_dir, f"stereo_v1_guitar_{h}.wav")
+        cache_wav = explicit_cache or os.path.join(cache_dir, f"stereo_v2_guitar_{h}.wav")
         if os.path.isfile(cache_wav):
             data, rate = sf.read(cache_wav, dtype="float32")
             return data, rate, cache_wav
-        data = stereo_guitar_estimate(song_audio[:n], sr)
+        data = stereo_guitar_estimate(song_audio[:n], sr, preserve_channels=True)
         sf.write(cache_wav, data, sr, subtype="FLOAT")
         return data, sr, cache_wav
 
@@ -1711,10 +1714,17 @@ def main():
         if sr_s != sr:
             g = math.gcd(sr_s, sr)
             stem = resample_poly(stem, sr // g, sr_s // g, axis=0).astype(np.float32)
-        tgt = stem[:n, 0] if stem.ndim == 2 else stem[:n]
+        channel_audio = stem[:n]
     else:
         emit_progress(20, "Target detected as isolated amp track...")
-        tgt = tgt_raw[:n, 0] if (tgt_raw.ndim == 2 and np.mean(tgt_raw[:n, 0] ** 2) >= np.mean(tgt_raw[:n, 1] ** 2)) else (tgt_raw[:n, 1] if tgt_raw.ndim == 2 else tgt_raw[:n])
+        channel_audio = tgt_raw[:n]
+
+    # A real, phase-coherent channel for timing/drive search. Both channel
+    # spectra are fitted independently once the shared amp has been trained.
+    raw_performance = di
+    side = int(np.argmax(np.mean(channel_audio[:,:2]**2,axis=0))) if channel_audio.ndim==2 else 0
+    tgt = channel_audio[:,side] if channel_audio.ndim==2 else channel_audio
+    reference_mix = tgt_raw[:n,min(side,tgt_raw.shape[1]-1)] if tgt_raw.ndim==2 else tgt_raw[:n]
 
     if args.save_source and src_meta is None:
         try:
@@ -1732,7 +1742,7 @@ def main():
     TRUST["stem"] = tgt
     if args.trust != "off" and is_full_mix:
         import trust_mask as tmk
-        mix_ch = tgt_raw[:n, 0] if tgt_raw.ndim == 2 else tgt_raw[:n]
+        mix_ch = reference_mix
         emit_progress(36, "Building mix-dominance trust mask...")
         TRUST["tt"] = tmk.TrustedTarget(tgt, mix_ch, sr, di=di)
         TRUST["mode"] = args.trust
@@ -1743,7 +1753,7 @@ def main():
     if args.selector == "aligned":
         import trust_mask as tmk
         sel_tt = TRUST["tt"] if TRUST["tt"] is not None else tmk.TrustedTarget(
-            tgt, (tgt_raw[:n, 0] if tgt_raw.ndim == 2 else tgt_raw[:n]) if is_full_mix else tgt, sr, di=di)
+            tgt, reference_mix if is_full_mix else tgt, sr, di=di)
         if sel_tt.al is not None and sel_tt.same_notes_share >= tmk.ALIGNED_MIN_SHARE:
             lag_g, w_g = sel_tt.al
             n_win = int(14 * sr); g_win = min(n_win // tmk.GRID, len(w_g))   # a take under ~14 s used to index past the end
@@ -2156,7 +2166,7 @@ def main():
     if RIG_BANK and is_full_mix:
         from rig_bank import fit_post_eq, apply_post_eq, KEYS
         try:
-            original_mix = tgt_raw[:n,0] if tgt_raw.ndim==2 else tgt_raw[:n]
+            original_mix = reference_mix
             gains = fit_post_eq(wet_polished, tgt, original_mix, sr, extract_active)
             if np.any(gains) and np.all(np.isfinite(gains)):
                 wet_polished = apply_post_eq(wet_polished,sr,gains)
@@ -2298,6 +2308,10 @@ def main():
         "targetSpectrumDb": compute_display_spec(tgt_act, sr),
         "matchedSpectrumDb": compute_display_spec(wet_act_final, sr),
     }
+    from section_match import attach
+    emit_progress(98, "Checking sections, note attacks and stereo guitar tones...")
+    wet_polished = attach(preset, raw_performance, wet_polished, channel_audio, sr)
+    match_score = preset["matchScorePercent"]
     os.makedirs(os.path.dirname(os.path.abspath(args.preset)), exist_ok=True)
     with open(args.preset, "w", encoding="utf-8") as f_out:
         json.dump(preset, f_out)

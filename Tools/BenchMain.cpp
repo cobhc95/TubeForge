@@ -169,6 +169,60 @@ int main(int argc, char** argv)
         return 2;
     }
     juce::ScopedJuceInitialiser_GUI juceInit;
+    if (juce::String(argv[1])=="--voice-test")
+    {
+        TubForgeAudioProcessor p;
+        p.prepareToPlay(48000,32);
+        if(!p.loadProfileFromFile(juce::File(juce::String(argv[2])))) return 81;
+        auto a=p.getActiveProfileCopy();
+        if(a.voiceCount!=3 || a.matchVoice!=0 || p.selectMatchVoice(3)) return 82;
+        if(!p.selectMatchVoice(1)) return 83;
+        auto left=p.getActiveProfileCopy();
+        if(!p.selectMatchVoice(2)) return 84;
+        auto right=p.getActiveProfileCopy();
+        if(left.cabIr==right.cabIr || left.targetSpectrumDb==right.targetSpectrumDb || right.matchVoice!=2) return 85;
+        juce::MemoryBlock state;
+        p.getStateInformation(state);
+        if(!p.selectMatchVoice(0)) return 86;
+        p.setStateInformation(state.getData(),int(state.getSize()));
+        if(p.getActiveProfileCopy().matchVoice!=2 || !p.selectMatchVoice(1)) return 87;
+        std::cout<<"Stereo cabinet corrections, saved graphs and recall passed\n";
+        return 0;
+    }
+    if (juce::String(argv[1])=="--input-test")
+    {
+        TubForgeAudioProcessor p;
+        p.prepareToPlay(48000,128);
+        auto& m=p.inputMatch;
+        m.select(-12,true);
+        auto run=[&](float peak){
+            m.start();
+            for(int i=0;i<240000;++i) {
+                if(i%128==0)m.block();
+                m.process(i%24000==0 ? peak : .0001f);
+            }
+            return m.finish();
+        };
+        if(run(.5f)!=1 || std::abs(m.trim.load()+2.9897f)>.01f) return 70;
+        m.block();
+        for(int i=0;i<2000;++i)m.process(.1f);
+        if(std::abs(m.process(.5f)-.35439f)>.001f) return 71;
+        if(run(.001f)!=-1 || run(1.f)!=-2 || m.trim.load()>-2.9f) return 72;
+        juce::MemoryBlock state;
+        p.getStateInformation(state);
+        m.reset();
+        p.setStateInformation(state.getData(),int(state.getSize()));
+        if(!m.enabled.load() || m.trim.load()>-2.9f) return 73;
+        p.apvts.getParameter("inputDb")->setValueNotifyingHost(.75f);
+        if(m.enabled.load() || m.trim.load()>-2.9f) return 74;
+        m.reference.store(-18);
+        if(run(.87f)!=1 || m.trim.load()!=-6.f) return 77;
+        if(run(.04f)!=1 || m.trim.load()!=0) return 75;
+        m.start(); m.edited(); m.block();
+        if(m.finish() || m.enabled.load()) return 76;
+        std::cout<<"Calibration, clip rejection, recall, manual edit and quiet input passed\n";
+        return 0;
+    }
     if (juce::String(argv[1])=="--folders-test")
     {
         TubForgeAudioProcessor p;

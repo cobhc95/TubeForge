@@ -94,4 +94,20 @@ jobs:
           # the runtime pack too (from its own release), for offline installations
           gh release download "runtime-$n" --pattern "TubeForge-Runtime-$n.zip" --dir dist
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          gh release create $env:GITHUB_REF_NAME dist/TubeForge-Setup.exe "dist/TubeForge-Runtime-$n.zip" --title "TubeForge $v" --notes-file notes.md --latest
+          $zip = "dist/TubeForge-Runtime-$n.zip"
+          $hash = (Select-String -Path installer/TubeForge.iss -Pattern '^#define RuntimeSHA256 "([0-9a-f]{64})"').Matches[0].Groups[1].Value
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $hash) { throw 'Runtime differs from the installer checksum' }
+          # Stage both files in a draft. A failed upload must not replace latest.
+          $tag = $env:GITHUB_REF_NAME
+          $draft = gh release view $tag --json isDraft --jq .isDraft 2>$null
+          if ($LASTEXITCODE) {
+            gh release create $tag --verify-tag --draft --title "TubeForge $v" --notes-file notes.md
+          } elseif ($draft -eq 'true') {
+            gh release edit $tag --notes-file notes.md
+          } else { throw "Release $tag already published" }
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          gh release upload $tag $zip --clobber
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          gh release upload $tag dist/TubeForge-Setup.exe --clobber
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          gh release edit $tag --draft=false --latest
