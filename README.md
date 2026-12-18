@@ -253,7 +253,6 @@ Every capture keeps its **source** next to your presets, in `Documents\TubeForge
 
 - The setup asks what to install: the VST3 plugins, the program, or both (both are ticked), and the folder for each. The plugins go to `%LOCALAPPDATA%\Programs\Common\VST3\` (`TubeForge.vst3` and `TubeForge Gate.vst3`) and the program to `%LOCALAPPDATA%\Programs\TubeForge` unless you pick other folders; the next update remembers your choice. The engine always goes to `%LOCALAPPDATA%\TubeForge Engine`.
 - `TubeForge-Runtime-<n>.zip` holds Python 3.12 with the engine's packages (PyTorch, audio-separator and others) without external separator weights. It has a release of its own, **TubeForge runtime &lt;n&gt;**. Each version's notes say at the top which runtime it needs and whether it's new, and the setup won't install with the wrong one: it names the file it needs. Once installed, the zip can be deleted.
-- Every release also has the setup under its version's name (`TubeForge-<version>-Setup.exe`), the same file.
 
 ## Good to know
 
