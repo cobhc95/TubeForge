@@ -1,6 +1,5 @@
 ﻿# Builds the setup from a release build of the plugin:
 #   dist\TubeForge-<ver>-Setup.exe     (Inno Setup wizard: plugins, the program, engine scripts, stock amps and presets; installs offline)
-#   dist\TubeForge-Captures-<ver>.zip  (the Captures pack on its own)
 # On a first install the setup also needs dist-runtime\TubeForge-Runtime-<n>.zip (Python and packages,
 # made by make-runtime-pack.ps1) in the same folder: upload that once, and again only when its number changes.
 # Needs Inno Setup 7 (ISCC.exe). First:
@@ -51,9 +50,6 @@ Copy-Item (Join-Path $root "Models\bank_config.json") (Join-Path $engine "Models
 Copy-Item (Join-Path $root "LICENSE") $engine
 Copy-Item (Join-Path $root "Captures") $engine -Recurse          # the Captures pack: stock amps, stock presets, credits, licence
 Copy-Item (Join-Path $root "installer\runtime-version.txt"), (Join-Path $root "installer\engine-setup.ps1") $engine
-
-# ---- the Captures pack on its own: unzip into the engine folder to update it
-Compress-Archive -Path (Join-Path $root "Captures") -DestinationPath (Join-Path $dist "TubeForge-Captures-$Version.zip") -CompressionLevel Optimal -Force
 
 # ---- the setup
 $runtime = (Get-Content (Join-Path $root "installer\runtime-version.txt") -Raw).Trim()

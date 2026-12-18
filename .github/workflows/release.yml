@@ -89,7 +89,7 @@ jobs:
           $notes = $top + @(
             '## Download', '',
             "1. Download **TubeForge-Setup.exe** and **TubeForge-Runtime-$n.zip** from the Assets below. Both land in Downloads: leave them there, and don't unzip the zip.", '',
-            "2. Close your DAW and TubeForge, then run **TubeForge-Setup.exe**. Choose the standalone app, both VST3 plugins or all three. Setup includes the capture engine, amps, cabinet responses and presets. The separate Captures download is optional.", '',
+            "2. Close your DAW and TubeForge, then run **TubeForge-Setup.exe**. Choose the standalone app, both VST3 plugins or all three. Setup includes the capture engine, amps, cabinet responses and presets.", '',
             "Updating, with TubeForge already installed? The setup alone is enough, unless the note at the top says this version needs a new runtime.", '',
             '## What''s new', ''
           ) + $body
@@ -99,4 +99,4 @@ jobs:
           # the runtime pack too (from its own release), so the newest release holds both files a first install needs
           gh release download "runtime-$n" --pattern "TubeForge-Runtime-$n.zip" --dir dist
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          gh release create $env:GITHUB_REF_NAME dist/TubeForge-Setup.exe "dist/TubeForge-Runtime-$n.zip" "dist/TubeForge-Captures-$v.zip" --title "TubeForge $v" --notes-file notes.md --latest
+          gh release create $env:GITHUB_REF_NAME dist/TubeForge-Setup.exe "dist/TubeForge-Runtime-$n.zip" --title "TubeForge $v" --notes-file notes.md --latest

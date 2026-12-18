@@ -208,7 +208,7 @@ A small tuner sits in TubeForge's header and is there above the pedalboard: the 
 
 ## Captures
 
-TubeForge comes in two parts: the **brains** (the plugins and the capture engine) and the **Captures pack** (the 58 stock captures, the stock presets, their credits and licence). Setup includes the pack. A separate download lets you update it independently. Your own captures live apart from both, so updates never touch them.
+Setup includes all 58 stock amp captures, 60 cabinet impulse responses and five presets, along with credits and licences. Your imports are stored separately from stock files.
 
 The **Library** lists stock and imported captures, including older models with fixed effects.
 
