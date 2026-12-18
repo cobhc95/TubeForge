@@ -77,26 +77,21 @@ jobs:
         run: |
           $v = '${{ steps.ver.outputs.version }}'; $n = '${{ steps.ver.outputs.runtime }}'
           $runtimeUrl = "https://github.com/$env:GITHUB_REPOSITORY/releases/tag/runtime-$n"
-          $top = if ('${{ steps.ver.outputs.newruntime }}' -eq 'true') {
-            @("> [!IMPORTANT]", "> **This version needs a new runtime: TubeForge-Runtime-$n.zip.** Everyone, including people who already have TubeForge, must download it from [TubeForge runtime $n]($runtimeUrl) and put it next to the setup. The setup will not install without it.", '')
-          } else {
-            @("> [!NOTE]", "> Same runtime as the version before (**runtime $n**). If TubeForge is already installed, the setup alone is enough.", '')
-          }
+          $top = @("> [!NOTE]", "> **Download TubeForge-Setup.exe** for a normal installation. Setup reuses runtime $n if installed and checks for a local ZIP before downloading and verifying it from GitHub.", '')
           $versionPattern = [regex]::Escape($v)
           $entry = [regex]::Match((Get-Content CHANGELOG.md -Raw), "(?ms)^## $versionPattern[ \t]*\r?\n(?<changes>.*?)(?=^## |\z)")
           $body = $entry.Groups['changes'].Value.Trim()
           if (-not $body) { throw "Add a ## $v section to CHANGELOG.md before publishing." }
           $notes = $top + @(
             '## Download', '',
-            "1. Download **TubeForge-Setup.exe** and **TubeForge-Runtime-$n.zip** from the Assets below. Both land in Downloads: leave them there, and don't unzip the zip.", '',
-            "2. Close your DAW and TubeForge, then run **TubeForge-Setup.exe**. Choose the standalone app, both VST3 plugins or all three. Setup includes the capture engine, amps, cabinet responses and presets.", '',
-            "Updating, with TubeForge already installed? The setup alone is enough, unless the note at the top says this version needs a new runtime.", '',
+            "Close your DAW and TubeForge, then run **TubeForge-Setup.exe**. Choose the standalone app, both VST3 plugins or all three. Setup includes the capture engine, amps, cabinet responses and presets.", '',
+            "**Offline installation** — Keep [TubeForge-Runtime-$n.zip]($runtimeUrl) beside Setup. Leave it zipped.", '',
             '## What''s new', ''
           ) + $body
           $notes -join "`n" | Set-Content -Encoding utf8 notes.md
           # Keep one stable installer URL across releases.
           Move-Item "dist/TubeForge-$v-Setup.exe" dist/TubeForge-Setup.exe
-          # the runtime pack too (from its own release), so the newest release holds both files a first install needs
+          # the runtime pack too (from its own release), for offline installations
           gh release download "runtime-$n" --pattern "TubeForge-Runtime-$n.zip" --dir dist
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           gh release create $env:GITHUB_REF_NAME dist/TubeForge-Setup.exe "dist/TubeForge-Runtime-$n.zip" --title "TubeForge $v" --notes-file notes.md --latest

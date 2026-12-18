@@ -1,7 +1,7 @@
 ﻿# Builds the setup from a release build of the plugin:
 #   dist\TubeForge-<ver>-Setup.exe     (Inno Setup wizard: plugins, the program, engine scripts, stock amps and presets; installs offline)
-# On a first install the setup also needs dist-runtime\TubeForge-Runtime-<n>.zip (Python and packages,
-# made by make-runtime-pack.ps1) in the same folder: upload that once, and again only when its number changes.
+# Publish the runtime ZIP once per runtime version. Setup uses a local copy first
+# and downloads the published pack only if needed.
 # Needs Inno Setup 7 (ISCC.exe). First:
 #   cmake -S . -B build-release -DTUBFORGE_RELEASE=ON ; cmake --build build-release --config Release --target TubForge_VST3 TubeForgeGate_VST3 TubForge_Standalone
 # The version is the one in CMakeLists.txt (project VERSION), so the setup, the plugin and the tag always agree.

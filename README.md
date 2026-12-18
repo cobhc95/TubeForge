@@ -38,39 +38,28 @@ Also inside:
 
 You need: 💻 Windows 10 or 11 (64-bit) and 🔌 an audio interface for your guitar (or a DAW such as REAPER).
 
-### 1️⃣ Download the two files
+### 1️⃣ [Download TubeForge-Setup.exe](https://github.com/cobhc95/TubeForge/releases/latest/download/TubeForge-Setup.exe)
 
-👉 Open the **[latest release](https://github.com/cobhc95/TubeForge/releases/latest)** and scroll down to **Assets**. Click these two to download them:
+Close TubeForge and your DAW, then run Setup. Choose the standalone app, the VST3 plugins or both. No administrator access is required.
 
-| | File | Size | |
-|---|---|---|---|
-| 🟠 | **TubeForge-Setup.exe** | about 16 MB | the setup |
-| 📦 | **TubeForge-Runtime-3.zip** | about 400 MB | needed for a first install or an upgrade from runtime 2 |
+Setup reuses runtime 3 if it is installed. Otherwise it checks for `TubeForge-Runtime-3.zip` beside the installer. Only if both are missing does it download the runtime from GitHub (about 400 MB) and verify its SHA-256 checksum before installing.
 
-### 2️⃣ Don't unzip anything
+**Installing offline?** Download [TubeForge-Runtime-3.zip](https://github.com/cobhc95/TubeForge/releases/download/runtime-3/TubeForge-Runtime-3.zip) in advance. Leave it zipped in the same folder as Setup.
 
-❌ Leave the `.zip` exactly as it is. The setup opens it by itself.
-
-### 3️⃣ Double-click `TubeForge-Setup.exe`
-
-🛡️ If Windows says *"Windows protected your PC"*, click **More info**, then **Run anyway**. (TubeForge is free and has no paid code-signing certificate, so Windows doesn't know it yet.)
-
-Then click **Next** through the setup. ✅ Nothing else is downloaded while it installs, and no admin rights are needed.
-
-### 4️⃣ Play! 🎸
+### 2️⃣ Play! 🎸
 
 - **Without a DAW:** open **TubeForge** from the Start menu. Click **AUDIO**, pick your audio interface and the input your guitar is plugged into, then flip **STANDBY** to **ON**.
 - **In a DAW:** rescan your plugins and add **TubeForge** to a track.
 
 ### 🔄 Updating later
 
-**Upgrading from 0.1.13 to 0.2.0 requires runtime 3.** Close your DAW and TubeForge. Keep **TubeForge-Runtime-3.zip** beside **TubeForge-Setup.exe** and run Setup. Your personal captures and presets are kept. Once runtime 3 is installed, updates that use the same runtime only need Setup. See the [changelog](CHANGELOG.md) for details.
+**Upgrading from 0.1.13 to 0.2.0 requires runtime 3.** Close your DAW and TubeForge. Run the latest Setup and it will fetch runtime 3 if needed. Your personal captures and presets are kept. Once runtime 3 is installed, updates that use the same runtime only need Setup. See the [changelog](CHANGELOG.md) for details.
 
 ### 🆘 Something went wrong?
 
 | Problem | Fix |
 |---|---|
-| The setup says it can't find the runtime | Put `TubeForge-Runtime-3.zip` in the **same folder** as the setup (both in Downloads is fine), and don't unzip it. A browser's renamed copy such as `TubeForge-Runtime-3 (1).zip` works too. |
+| Setup can't download or verify the runtime | Put `TubeForge-Runtime-3.zip` in the **same folder** as the setup (both in Downloads is fine), and don't unzip it. A browser's renamed copy such as `TubeForge-Runtime-3 (1).zip` works too. |
 | My DAW doesn't show TubeForge | Rescan plugins. The setup puts them in `%LOCALAPPDATA%\Programs\Common\VST3`, unless you chose another folder. |
 | I hear nothing in the program | Check that **STANDBY** is flipped to **ON**, and that the right input is chosen under **AUDIO**. The **IN** meter shows if your guitar is coming in. |
 | It's too quiet or too loud | The program follows your Windows volume. |
@@ -282,7 +271,7 @@ powershell -ExecutionPolicy Bypass -File installer\make-runtime-pack.ps1
 
 Releases are built by GitHub Actions (`.github/workflows/release.yml`): raise `VERSION` in `CMakeLists.txt`, push, then push the tag `v<version>`. The setup is built on a clean Windows machine and published with the matching changelog entry as its notes. **Actions > Release > Run workflow** builds a setup without releasing it.
 
-`build-release.ps1` writes the setup to `dist\`. `make-runtime-pack.ps1` writes `TubeForge-Runtime-<n>.zip` to `dist-runtime\`. Only rebuild the runtime pack when Python or `installer/requirements.txt` change; when you do, raise the number in `installer/runtime-version.txt`. The capture engine is in `Tools\tubforge_engine.py` (Python); the plugin runs it in the background and loads the preset it writes.
+`build-release.ps1` writes the setup to `dist\`. `make-runtime-pack.ps1` writes `TubeForge-Runtime-<n>.zip` to `dist-runtime\`. Only rebuild the runtime pack when Python or `installer/requirements.txt` change; when you do, raise the number in `installer/runtime-version.txt` and update the version guard and SHA-256 in `installer/TubeForge.iss` to match the published ZIP. The capture engine is in `Tools\tubforge_engine.py` (Python); the plugin runs it in the background and loads the preset it writes.
 
 ## Licence
 

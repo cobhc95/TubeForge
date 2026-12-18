@@ -45,6 +45,6 @@ These examples show demo imports alongside stock gear. The blue **Yours** badge 
 
 ### Windows installation
 
-- Close TubeForge and your DAW before upgrading. Keep **TubeForge-Runtime-3.zip** beside Setup when moving from 0.1.13. Setup updates the standalone app, TubeForge VST3, TubeForge Gate VST3 and engine in place according to your component choices.
+- Close TubeForge and your DAW before upgrading. Setup reuses runtime 3 or a local **TubeForge-Runtime-3.zip** beside the installer. If neither is present it downloads the ZIP from GitHub and verifies its SHA-256 checksum before installation. Setup updates the standalone app, TubeForge VST3, TubeForge Gate VST3 and engine in place according to your component choices.
 - Runtime 3 omits the BS-RoFormer-SW weights. Without a local model or saved stem, the engine estimates guitar from the stereo mix. Centred and mono parts can be harder to isolate. An isolated guitar track works best in those cases.
 - Refresh Windows file versions on incremental builds and check the app and both plugin versions before packaging.

@@ -1,6 +1,6 @@
 ; TubeForge setup (Inno Setup 7). Built by installer\build-release.ps1:
-;   ISCC.exe /DAppVersion=0.1.11 /DRuntime=1 /DStageDir=<staged files> /DOutputDir=<dist> installer\TubeForge.iss
-; Installs for the current Windows user, no admin rights, and fully offline:
+;   ISCC.exe /DAppVersion=0.2.0 /DRuntime=3 /DStageDir=<staged files> /DOutputDir=<dist> installer\TubeForge.iss
+; Installs for the current Windows user, no admin rights, with optional offline installation:
 ;   plugins -> TubeForge.vst3 and TubeForge Gate.vst3 in a folder the user picks; %LOCALAPPDATA%\Programs\Common\VST3 at first
 ;              (a folder REAPER and most hosts scan); optional
 ;   program -> TubeForge.exe (plays a guitar through an audio interface without a DAW) in a folder the user picks;
@@ -23,6 +23,12 @@
   #define OutputDir "..\dist"
 #endif
 #define RuntimeZip "TubeForge-Runtime-" + Runtime + ".zip"
+
+#if Runtime != "3"
+  #error Update RuntimeSHA256 for the new published runtime before building Setup
+#endif
+#define RuntimeSHA256 "c24e17492f7e8dbee8057099a76b67c2e111ec44bccdf05d73adf88ce29f0134"
+#define RuntimeURL "https://github.com/cobhc95/TubeForge/releases/download/runtime-" + Runtime + "/" + RuntimeZip
 
 [Setup]
 AppId={{8C1E5A72-3F4B-4D6A-9B2E-5D7F1A3C9E64}
@@ -58,7 +64,7 @@ UninstallDisplayName=TubeForge {#AppVersion}
 CloseApplications=yes
 
 [Messages]
-WelcomeLabel2=This will install [name/ver]: the TubeForge and TubeForge Gate VST3 plugins, the TubeForge program (play without a DAW), the capture engine and the 58 stock captures.%n%nNothing is downloaded. On a first install, keep {#RuntimeZip} in the same folder as this setup.%n%nClose your DAW before continuing.
+WelcomeLabel2=This will install [name/ver]: the TubeForge and TubeForge Gate VST3 plugins, the TubeForge program (play without a DAW), the capture engine and the 58 stock captures.%n%nSetup downloads the runtime from GitHub (about 400 MB) only if it is missing. For offline installation, keep {#RuntimeZip} beside Setup.%n%nClose your DAW before continuing.
 FinishedLabel=TubeForge is installed.%n%nIn a DAW: rescan plugins if needed and add the VST3 plugin "TubeForge" (and "TubeForge Gate" in front of any other amp).%n%nWithout a DAW: start TubeForge from the Start menu, press AUDIO to choose your audio interface and its guitar input, then flip STANDBY to ON.
 
 [Languages]
@@ -93,7 +99,7 @@ Source: "vst3-desktop.ini"; DestDir: "{code:Vst3Dir}\TubeForge Gate.vst3"; DestN
 Source: "{#StageDir}\TubeForge.exe"; DestDir: "{code:ProgramDir}"; Components: app; Flags: ignoreversion
 Source: "{#StageDir}\TubeForge Engine\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\Resources\logo\tubeforge.ico"; DestDir: "{app}"; Flags: ignoreversion
-; the runtime pack, read from the setup's own folder and unpacked into the engine folder
+; the runtime pack, read from beside Setup or the verified temporary download and unpacked into the engine folder
 Source: "{code:RuntimeZipPath}"; DestDir: "{app}"; Flags: external extractarchive recursesubdirs createallsubdirs ignoreversion; Check: NeedRuntime
 
 [Dirs]
@@ -115,6 +121,7 @@ Type: filesandordirs; Name: "{app}"
 
 [Code]
 var
+  DownloadPage: TDownloadWizardPage;
   RuntimeNeeded: Boolean;
   RuntimeZipFound: String;
   FolderPage: TInputDirWizardPage;
@@ -122,6 +129,8 @@ var
 // where the plugins and the program go: a page after the components, each folder only for what is ticked
 procedure InitializeWizard();
 begin
+  DownloadPage := CreateDownloadPage('Downloading TubeForge runtime', 'Setup will verify the download before installing.', nil);
+  DownloadPage.ShowBaseNameInsteadOfUrl := True;
   FolderPage := CreateInputDirPage(wpSelectComponents, 'Folders', 'Where should the plugins and the program go?',
     'TubeForge''s engine always goes to ' + ExpandConstant('{localappdata}\TubeForge Engine') +
     ', where the plugins and the program find it.', False, '');
@@ -161,16 +170,6 @@ begin
     FolderPage.Edits[1].Enabled := App;
     FolderPage.Buttons[1].Enabled := App;
     FolderPage.PromptLabels[1].Enabled := App;
-  end;
-end;
-
-function NextButtonClick(CurPageID: Integer): Boolean;
-begin
-  Result := True;
-  if (CurPageID = wpSelectComponents) and not WizardIsComponentSelected('vst3') and not WizardIsComponentSelected('app') then
-  begin
-    MsgBox('Tick the VST3 plugins, the TubeForge program, or both.', mbError, MB_OK);
-    Result := False;
   end;
 end;
 
@@ -265,17 +264,64 @@ end;
 function InitializeSetup(): Boolean;
 begin
   RuntimeNeeded := RuntimeMissing();
-  Result := True;
   if RuntimeNeeded then RuntimeZipFound := FindRuntimeZip();
+  Result := True;
+end;
+
+function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo,
+  MemoTypeInfo, MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
+begin
+  Result := MemoComponentsInfo;
+  if MemoTasksInfo <> '' then Result := Result + NewLine + NewLine + MemoTasksInfo;
   if RuntimeNeeded and (RuntimeZipFound = '') then
+    Result := 'Install will download and verify runtime {#Runtime} from GitHub (about 400 MB).' +
+      NewLine + NewLine + Result;
+end;
+
+// Resolve before PrepareToInstall can move any existing files. Recheck on retry
+// so users can provide the offline ZIP without restarting the wizard.
+function EnsureRuntimeZip(): Boolean;
+begin
+  Result := True;
+  if not RuntimeNeeded then begin
+    Log('Reusing installed TubeForge runtime {#Runtime}.');
+    Exit;
+  end;
+  if (RuntimeZipFound <> '') and FileExists(RuntimeZipFound) then Exit;
+  RuntimeZipFound := FindRuntimeZip();
+  if RuntimeZipFound <> '' then Exit;
+
+  DownloadPage.Clear;
+  DownloadPage.Add('{#RuntimeURL}', '{#RuntimeZip}', '{#RuntimeSHA256}');
+  DownloadPage.Show;
+  try
+    try
+      DownloadPage.Download;
+      RuntimeZipFound := ExpandConstant('{tmp}\{#RuntimeZip}');
+      Log('Verified TubeForge runtime {#Runtime} download.');
+    except
+      Result := False;
+      Log('Runtime download failed: ' + GetExceptionMessage);
+      if not DownloadPage.AbortedByUser then
+        SuppressibleMsgBox('Could not download or verify the TubeForge runtime.' + #13#10 +
+          GetExceptionMessage + #13#10 + #13#10 +
+          'Retry with Install, or download {#RuntimeZip} from the TubeForge GitHub release and leave it zipped beside Setup in:' + #13#10 +
+          ExpandConstant('{src}') + #13#10 + 'Then click Install again.', mbError, MB_OK, IDOK);
+    end;
+  finally
+    DownloadPage.Hide;
+  end;
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+begin
+  Result := True;
+  if (CurPageID = wpSelectComponents) and not WizardIsComponentSelected('vst3') and not WizardIsComponentSelected('app') then
   begin
-    MsgBox('TubeForge needs the engine runtime, {#RuntimeZip}.' + #13#10 + #13#10 +
-           'Download it from the release "TubeForge runtime {#Runtime}" on TubeForge''s GitHub page' + #13#10 +
-           '(github.com/cobhc95/TubeForge/releases/tag/runtime-{#Runtime}) and put it in the same folder as this setup:' + #13#10 +
-           ExpandConstant('{src}') + #13#10 + #13#10 + 'Then run the setup again. Nothing is downloaded by the setup itself.',
-           mbError, MB_OK);
+    MsgBox('Tick the VST3 plugins, the TubeForge program, or both.', mbError, MB_OK);
     Result := False;
   end;
+  if CurPageID = wpReady then Result := EnsureRuntimeZip();
 end;
 
 // the last step: the engine loads and finds all its stock amps, with the network blocked
