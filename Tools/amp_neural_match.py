@@ -359,8 +359,8 @@ def select_cleanest_amp_rig(di, stem, song, sr, root_dir, top_k=1, log=print):
     caps = json.loads((root / "Captures" / "captures.json").read_text(encoding="utf-8"))["amps"]
     amps = [e for e in caps if e.get("file", "").endswith(".nam") and rb.amp_only(e)]
 
-    # Use up to 24 s active span for fast screening
-    n_sc = min(n, int(24 * sr))
+    # Use up to 16 s active span for fast screening
+    n_sc = min(n, int(16 * sr))
     di_s, st_s = di[:n_sc], stem_l[:n_sc]
     t_s, fl_s = sm.features(st_s, sr)
     links_s = sm.notes(di_s, st_s, sr, t_s)
@@ -381,14 +381,33 @@ def select_cleanest_amp_rig(di, stem, song, sr, root_dir, top_k=1, log=print):
         R = Pk / S
         return float(np.median(10.0 * np.log10(R.mean(0)) - np.mean(10.0 * np.log10(R), 0) - NOISE_DB))
 
+    # Measure target crest factor to detect high-gain metal/rock vs clean/blues
+    def _crest_db(sig):
+        a = np.abs(sig)
+        nz = a[a > max(1e-6, float(np.percentile(a, 95)) * 0.05)]
+        if len(nz) < 64:
+            return 14.0
+        return float(20.0 * math.log10((float(np.percentile(nz, 99)) + 1e-9) / (float(np.percentile(nz, 50)) + 1e-9)))
+
+    tgt_crest = _crest_db(st_s)
+    is_high_gain = tgt_crest < 12.8
+    if is_high_gain:
+        hg_amps = [e for e in amps if str(e.get("category") or e.get("kind") or "").lower() not in ("clean", "blues")]
+        if hg_amps:
+            amps = hg_amps
+    log(f"[AmpScreen] target crest={tgt_crest:.1f} dB (high_gain={is_high_gain}) -> screening {len(amps)} eligible amps")
+
     tgt_h25 = fast_h25(st_s)
-    # Candidate front-ends (relative to -10 dBFS normalized DI, capped <= +6.0 dB so pickup noise isn't amplified!)
-    cap_in = lambda v: round(min(6.0, max(-6.0, v)), 2)
+    tgt_rms_s = float(np.sqrt(np.mean(st_s ** 2) + 1e-12))
+
+    # Full-range saturation input levels relative to -10 dBFS normalized DI (no artificial +6 dB cap!)
+    cap_in = lambda v: round(min(16.0, max(-4.0, v)), 2)
     configs = [
-        ((0, 0.35, 0.50, 0.50), cap_in(1.0 + norm_db), 145.0, 1.0),
-        ((0, 0.35, 0.50, 0.50), cap_in(4.0 + norm_db), 160.0, 1.5),
-        ((1, 0.20, 0.65, 0.50), cap_in(1.0 + norm_db), 140.0, 1.0),
-        ((2, 0.15, 0.65, 0.55), cap_in(1.5 + norm_db), 120.0, 0.0),
+        ((0, 0.35, 0.50, 0.50), cap_in(4.0 + norm_db),  145.0, 1.0),
+        ((0, 0.35, 0.50, 0.50), cap_in(11.0 + norm_db), 155.0, 1.5),
+        ((1, 0.20, 0.65, 0.50), cap_in(4.0 + norm_db),  140.0, 1.0),
+        ((1, 0.20, 0.65, 0.50), cap_in(11.0 + norm_db), 150.0, 1.5),
+        ((2, 0.15, 0.65, 0.55), cap_in(5.0 + norm_db),  125.0, 0.5),
     ]
     # Identify quiet DI frames (bottom 12% of 50ms RMS) to penalize inherently hissy amp captures!
     _w50 = int(0.05 * sr)
@@ -398,7 +417,7 @@ def select_cleanest_amp_rig(di, stem, song, sr, root_dir, top_k=1, log=print):
     _has_quiet = int(_q_mask.sum()) >= 5 and float(np.percentile(_di_frm, 12) / (np.percentile(_di_frm, 90) + 1e-9)) < 0.05
 
     # Cache raw (pre-cab) amp renders per (di_hash, sr) so independent Left & Right side screening
-    # reuses the exact same 39-amp DI renders (~3x faster with bit-identical results!)
+    # reuses the exact same DI renders (~3x faster with bit-identical results!)
     import hashlib
     _cache_key = (hashlib.sha1(di_s[::31].tobytes()).hexdigest()[:12], int(sr))
     if not hasattr(select_cleanest_amp_rig, "_amp_cache"):
@@ -407,6 +426,11 @@ def select_cleanest_amp_rig(di, stem, song, sr, root_dir, top_k=1, log=print):
         select_cleanest_amp_rig._amp_cache.clear()
         select_cleanest_amp_rig._amp_cache[_cache_key] = {}
     amp_cache = select_cleanest_amp_rig._amp_cache[_cache_key]
+
+    _f_ir = np.fft.rfftfreq(4096, 1.0 / sr)
+    _m_mid = (_f_ir >= 300.0) & (_f_ir <= 1000.0)
+    _m_p25 = (_f_ir >= 2500.0) & (_f_ir <= 5000.0)
+    _m_f58 = (_f_ir >= 5000.0) & (_f_ir <= 8000.0)
 
     ranked = []
     for entry in amps:
@@ -436,16 +460,28 @@ def select_cleanest_amp_rig(di, stem, song, sr, root_dir, top_k=1, log=print):
                     mix_err = rb.record_error(wet, st_s, song_l[:n_sc], sr)["mixError"]
                 except Exception:
                     mix_err = 1.5
-            # Measure between-note quiet-gap hiss on the real DI (penalize hissy captures like overdriven mid-gain amps)
+            # Measure between-note quiet-gap hiss on the real DI (penalize hissy captures)
             q_pen = 0.0
             if _has_quiet:
                 _w_frm = np.sqrt(np.mean(wet[:_nf * _w50].reshape(_nf, _w50) ** 2, axis=1) + 1e-18)
                 _q_db = 20.0 * math.log10(float(np.median(_w_frm[_q_mask])) / (float(np.percentile(_w_frm, 90)) + 1e-9) + 1e-12)
                 q_pen = max(0.0, (_q_db + 26.0)) * 0.18
-            # Balanced fizz + quiet-floor aware objective
-            obj = sc - max(0.0, tgt_h25 - h25) * 1.5 - max(0.0, grit_exc - 0.15) * 1.0 - 0.6 * mix_err - q_pen
+            # Penalize under-driven amps (needed outputGain > 2.0), crest mismatch, and overly harsh/spiky cab IRs
+            needed_out = tgt_rms_s / max(float(np.sqrt(np.mean(wet ** 2) + 1e-12)), 1e-6)
+            out_pen = max(0.0, needed_out - 2.0) * 1.4
+            wet_crest = _crest_db(wet)
+            crest_pen = max(0.0, abs(wet_crest - tgt_crest) - 1.2) * 0.35
+            S_ir = np.abs(np.fft.rfft(cab_ir, 4096)) ** 2 + 1e-18
+            bm = float(np.mean(S_ir[_m_mid]))
+            cab25 = float(10.0 * math.log10(float(np.mean(S_ir[_m_p25])) / bm))
+            cab58 = float(10.0 * math.log10(float(np.mean(S_ir[_m_f58])) / bm))
+            cab_harsh_pen = max(0.0, cab25 - 3.5) * 0.45 + max(0.0, cab58 - (-2.0)) * 0.65
+
+            obj = (sc - max(0.0, tgt_h25 - h25) * 1.5 - max(0.0, grit_exc - 0.15) * 1.0
+                   - 0.6 * mix_err - q_pen - out_pen - crest_pen - cab_harsh_pen)
             rec = dict(obj=round(obj, 2), score=sc, h25=round(h25, 2), grit_exc=round(grit_exc, 2),
-                       mix=round(mix_err, 2), amp=entry["name"], file=entry["file"], kind=entry.get("kind", ""),
+                       mix=round(mix_err, 2), out_g=round(needed_out, 2), cab25=round(cab25, 1), cab58=round(cab58, 1),
+                       amp=entry["name"], file=entry["file"], kind=entry.get("category") or entry.get("kind", ""),
                        drv=drv, in_db=round(in_db, 2), hpf=hpf, mid=mid, cab=bank.selected["name"])
             if best_a is None or rec["obj"] > best_a["obj"]:
                 best_a = rec
@@ -453,8 +489,8 @@ def select_cleanest_amp_rig(di, stem, song, sr, root_dir, top_k=1, log=print):
             ranked.append(best_a)
     ranked.sort(key=lambda r: r["obj"], reverse=True)
     for r in ranked[:5]:
-        log(f"  [AmpScreen] obj={r['obj']:5.2f} | {r['amp'][:28]:28s} | cab={r['cab'][:20]:20s} "
-            f"| sc={r['score']:5.2f} h25={r['h25']:.2f}(tgt {tgt_h25:.2f}) grit={r['grit_exc']:+.2f} mix={r['mix']:.2f}")
+        log(f"  [AmpScreen] obj={r['obj']:5.2f} | {r['amp'][:24]:24s} ({r['kind'][:9]:9s}) | cab={r['cab'][:16]:16s} "
+            f"| in={r['in_db']:+4.1f} out={r['out_g']:4.2f} c25={r['cab25']:+4.1f} c58={r['cab58']:+4.1f} | sc={r['score']:5.2f} h25={r['h25']:.2f}")
     return ranked[:top_k]
 
 
@@ -483,9 +519,9 @@ def neural_album_match(
     env_w: float = 0.7,
     harm_w: float = 0.85,
     grit_w: float = 0.5,
-    teacher_w: float = 0.40,
-    sens_w: float = 1.2,
-    gate_w: float = 3.5,
+    teacher_w: float = 0.50,
+    sens_w: float = 1.1,
+    gate_w: float = 2.2,
     reg_w: float = 0.012,
     init_json=None,
     seed: int = 42,
@@ -771,17 +807,32 @@ def neural_album_match(
             alb_val = float(mr_loss)
             loss = loss + (album_w * mr_w * mr_loss).to(dev)
 
-        # ---- PART B: Multi-Level Stability + Noise Suppression + Silence Gate (on GPU!) ----
-        s_st = rng.choice(play_starts, size=3)
+        # ---- PART B: Full-Range (-46 dB Dying Note .. +15 dB Hot Guitar) Stability + True-Idle Noise Floor ----
+        s_st = rng.choice(play_starts, size=4)
         xb_st = torch.stack([xt[i - rf:i + L_stab] for i in s_st])
-        ng = 10.0 ** (rng.uniform(-10.0, 10.0, size=3) / 20.0)
+        ng = 10.0 ** (rng.uniform(-12.0, 6.0, size=4) / 20.0)
         nb_st = torch.stack([dts[int(rng.integers(len(dts)))][i - rf:i + L_stab] * float(g_) for i, g_ in zip(s_st, ng)])
         ngt = torch.from_numpy((ng ** 2).astype(np.float32)).to(dev)
-        ldb = np.array([rng.uniform(-36.0, -10.0), rng.uniform(-4.0, 2.0), rng.uniform(2.0, 6.0)], dtype=np.float32)
+        # 4 dynamic levels covering the entire real-world guitar range:
+        # [0] Dying note sustain (-46..-22 dB), [1] Normal (-6..+3 dB),
+        # [2] Hot guitar/active pickups (+4..+10 dB), [3] Extreme hot guitar (+10..+15 dB)
+        ldb = np.array([
+            rng.uniform(-46.0, -22.0),
+            rng.uniform(-6.0, 3.0),
+            rng.uniform(4.0, 10.0),
+            rng.uniform(10.0, 15.0),
+        ], dtype=np.float32)
         lv_ = (10.0 ** (ldb / 20.0)).astype(np.float32)
         gm = torch.from_numpy(np.stack([gap_mask(env_mr[i:i + L_stab] * l_) for i, l_ in zip(s_st, lv_)])).to(dev)
         lvl_t = torch.from_numpy(lv_.reshape(-1, 1))
-        xb_st = (xb_st * lvl_t).unsqueeze(1).to(dev)
+        # Soft-clamp hot inputs cleanly at +/-0.98 (realistic ADC ceiling) so hot guitars never extrapolate or clip
+        xb_st = (0.98 * torch.tanh((xb_st * lvl_t) / 0.98)).unsqueeze(1).to(dev)
+        # Brightness generalization (25% of steps): tilt DI brighter so dark training DIs never fizz on bright live guitars!
+        if rng.random() < 0.25:
+            alpha = float(rng.uniform(0.15, 0.45))
+            dx_hi = xb_st[:, :, 1:] - 0.85 * xb_st[:, :, :-1]
+            xb_st = torch.cat([xb_st[:, :, :1], xb_st[:, :, 1:] + alpha * dx_hi], dim=2)
+            xb_st = 0.98 * torch.tanh(xb_st / 0.98)
         nb_st = nb_st.unsqueeze(1).to(dev)
 
         with torch.no_grad():
@@ -790,17 +841,21 @@ def neural_album_match(
         yn_st = F.conv1d(forward_grad(student, xb_st + nb_st), cab_t)[:, 0, rf - C + 1:]
 
         wn = 1.0 - gm
-        pw = ((yt_st ** 2) * wn).mean(-1).clamp_min(0.003 * p_ref)
+        # For dying notes (idx 0), normalize by its own teacher power so soft tails are weighted strongly and never choked!
+        pw = ((yt_st ** 2) * wn).mean(-1).clamp_min(1e-6 * p_ref)
         pwh = ((_pre(yt_st) ** 2) * wn[:, 1:]).mean(-1).clamp_min(1e-10)
         e_t = (((yc_st - yt_st) ** 2) * wn).mean(-1) / pw
-        sn = ((yn_st - yc_st) ** 2).mean(-1) / pw / ngt
-        snh = (_pre(yn_st - yc_st) ** 2).mean(-1) / pwh / ngt
-        stab_l = (teacher_w * e_t + sens_w * (sn + 0.6 * snh)).mean()
+        # Extra weight on dying-note sustain (0) and extreme hot guitar (3) stability
+        lvl_w = torch.tensor([1.4, 1.0, 1.15, 1.35], device=dev)
+        sn = ((yn_st - yc_st) ** 2).mean(-1) / pw.clamp_min(0.003 * p_ref) / ngt
+        snh = (_pre(yn_st - yc_st) ** 2).mean(-1) / pwh.clamp_min(1e-8) / ngt
+        stab_l = (teacher_w * (e_t * lvl_w) + sens_w * (sn + 0.6 * snh)).mean()
 
         gp = ((yn_st ** 2) * gm).sum(-1) / (gm.sum(-1) + 1.0) + ((yc_st ** 2) * gm).sum(-1) / (gm.sum(-1) + 1.0)
         has_gap = (gm.sum(-1) > 0.02 * nsr).float()
         sil1 = (torch.sqrt(gp / p_ref + 1e-9) * has_gap).sum() / has_gap.sum().clamp_min(1.0)
-        sg = 10.0 ** (rng.uniform(-22.0, 22.0, size=2) / 20.0)
+        # Keep sil2 strictly in TRUE IDLE SELF-NOISE ONLY (-88..-62 dB rel active) so dying notes are NEVER choked!
+        sg = 10.0 ** (rng.uniform(-18.0, 8.0, size=2) / 20.0)
         si = rng.integers(rf, n_mr - L_stab, size=2)
         zb = torch.stack([dts[int(rng.integers(len(dts)))][i - rf:i + L_stab // 2] * float(g_) for i, g_ in zip(si, sg)]).unsqueeze(1).to(dev)
         yz = F.conv1d(forward_grad(student, zb), cab_t)[:, 0, rf - C + 1:]
@@ -1128,9 +1183,9 @@ def train_stereo_side_voices(
 
             ranked = select_cleanest_amp_rig(di_raw, ch_wav, mix_ch, sr, root, top_k=50, log=log)
             avg_cand = next((c for c in ranked if c["amp"] == avg_amp_name), None)
-            avg_kind = avg_cand.get("kind", "") if avg_cand else ""
-            # Only consider a different amp in a compatible gain class (e.g. high-gain stays high-gain/rock)
-            compat = [c for c in ranked if (avg_kind != "high gain" or c.get("kind", "") in ("high gain", "rock", "crunch"))]
+            avg_kind = str(avg_cand.get("kind", "")).lower() if avg_cand else ""
+            # Only consider a different amp in a compatible gain class (e.g. metal/high-gain stays metal/rock/crunch)
+            compat = [c for c in ranked if (avg_kind not in ("metal", "high gain") or str(c.get("kind", "")).lower() in ("metal", "high gain", "rock", "crunch"))]
             top_cand = compat[0] if compat else ranked[0]
             use_diff_amp = (
                 top_cand["amp"] != avg_amp_name
@@ -1171,7 +1226,7 @@ def train_stereo_side_voices(
                 widen_channels=widen_channels, init_json=side_init,
                 steps=n_steps, lr=lr_val, batch=4, crop_s=1.0,
                 album_w=1.05, mr_w=1.0, env_w=0.72, harm_w=0.90, grit_w=0.58,
-                teacher_w=0.38, sens_w=1.2, gate_w=3.6, reg_w=0.011,
+                teacher_w=0.50, sens_w=1.1, gate_w=2.2, reg_w=0.011,
                 seed=100 + side_idx, device=device, log=log,
             )
 
@@ -1184,7 +1239,7 @@ def train_stereo_side_voices(
                     widen_channels=widen_channels, init_json=side_nam_json,
                     steps=140, lr=9.0e-5, batch=4, crop_s=1.0,
                     album_w=1.1, mr_w=1.0, env_w=0.75, harm_w=0.95, grit_w=0.60,
-                    teacher_w=0.38, sens_w=1.2, gate_w=3.8, reg_w=0.010,
+                    teacher_w=0.50, sens_w=1.1, gate_w=2.2, reg_w=0.010,
                     seed=200 + side_idx, device=device, log=log,
                 )
 
@@ -1228,6 +1283,8 @@ def train_stereo_side_voices(
                 if idle_db <= -36.0 and cand_score >= base_score - 0.15:
                     mv[voice_idx]["cabIr"] = ir_aligned.tolist()
                     mv[voice_idx]["gains"] = [float(np.clip(g, -1.0, 1.0)) for g in sv["gains"]]
+                    if "matchEq32" in sv:
+                        mv[voice_idx]["matchEq32"] = [float(g) for g in sv["matchEq32"]]
                     mv[voice_idx]["score"] = cand_score
                     mv[voice_idx]["notes"] = sv["notes"]
                     mv[voice_idx]["sections"] = sv["sections"]

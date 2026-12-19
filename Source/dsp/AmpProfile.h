@@ -84,6 +84,9 @@ struct AmpCaptureProfile
     // For UI spectral visualization (log-spaced 60 Hz .. 10 kHz, in dB)
     std::array<float, kSpectrumDisplayBins> targetSpectrumDb {};
     std::array<float, kSpectrumDisplayBins> matchedSpectrumDb {};
+    // 32-band fine Match EQ curve saved with the capture / active voice (dB, 40 Hz .. 16 kHz)
+    std::array<float, 32> matchedEq32 {};
+    bool hasMatchedEq32 = false;
 
     AmpCaptureProfile()
     {

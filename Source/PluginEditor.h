@@ -163,11 +163,50 @@ private:
     std::array<juce::Slider,15> fxKnobs_;
     std::array<juce::Label,15> fxLabels_;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>,15> fxAtt_;
+
+    // Interactive 32-band Graphic Match EQ (40 Hz .. 16 kHz, fine 1/6-oct high-end sculpting)
+    class MatchEq32View : public juce::Component
+    {
+    public:
+        explicit MatchEq32View(juce::AudioProcessorValueTreeState& state) : apvts_(state) {}
+        void setChannel(int ch) { channel_ = (ch == 1) ? 1 : 0; repaint(); }
+        int getChannel() const noexcept { return channel_; }
+        void paint(juce::Graphics& g) override;
+        void mouseDown(const juce::MouseEvent& e) override;
+        void mouseDrag(const juce::MouseEvent& e) override;
+        void mouseUp(const juce::MouseEvent& e) override;
+        void mouseMove(const juce::MouseEvent& e) override;
+        void mouseExit(const juce::MouseEvent&) override { hoverBand_ = -1; repaint(); }
+        void mouseDoubleClick(const juce::MouseEvent& e) override;
+        std::function<void()> onChange;
+    private:
+        const char* paramId(int band) const noexcept
+        {
+            return (channel_ == 1) ? tubforge::RigEffects::eq32IdsR[band] : tubforge::RigEffects::eq32Ids[band];
+        }
+        float bandDb(int band) const noexcept
+        {
+            if (auto* p = apvts_.getRawParameterValue(paramId(band))) return p->load();
+            return 0.0f;
+        }
+        void setBandDb(int band, float db);
+        juce::Rectangle<float> plotArea() const noexcept;
+        int bandAtX(float x) const noexcept;
+        float dbAtY(float y) const noexcept;
+        juce::AudioProcessorValueTreeState& apvts_;
+        int channel_ = 0;
+        int hoverBand_ = -1;
+        int dragBand_ = -1;
+        bool dragging_ = false;
+    };
+    MatchEq32View eq32View_ { processor_.apvts };
+    juce::TextButton eqFlatBtn_ { "Flat (0 dB)" };
     std::vector<TubForgeAudioProcessor::CaptureEntry> amps_, cabinets_, visibleGear_;
     juce::TextButton match_{"Match song"}, library_{"Library"}, prev_{"<"}, next_{">"}, add_{"+"};
     juce::ToggleButton inputMatch_{"Match input"};
     juce::TextButton calibrate_{"Calibrate 5s"}, resetTrim_{"Reset"};
     juce::Slider masterIn_,masterOut_;
+    juce::Label masterInLbl_, masterOutLbl_;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> masterInAtt_,masterOutAtt_;
     juce::ComboBox inputTarget_;
     juce::Label calibrationInfo_;

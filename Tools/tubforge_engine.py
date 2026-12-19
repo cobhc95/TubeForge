@@ -1602,7 +1602,7 @@ def main():
     parser.add_argument("--bank", choices=["core", "all"], default="core", help="all = also every other open-source NAM capture")
     parser.add_argument("--fizz-aware", type=float, default=0.0, help="Weight of the fizz detector in amp/drive selection (0 = off)")
     parser.add_argument("--finetune", type=int, default=0, help="Fine-tune steps of the chosen amp network toward the record (0 = off)")
-    parser.add_argument("--neural-match", type=int, default=450, help="Widened multi-snapshot neural album-matching steps (0 = off)")
+    parser.add_argument("--neural-match", type=int, default=540, help="Widened multi-snapshot neural album-matching steps (0 = off)")
     parser.add_argument("--widen", default="32,32", help="Target WaveNet channel widths for neural album matching (e.g. 32,32 or 48,48)")
     parser.add_argument("--match-amp", help="Restrict a song rematch to a named amp-only capture")
     parser.add_argument("--match-drive", type=int, choices=range(1,5), help="Fit a particular pedal instead of auto/bypass")
@@ -2082,7 +2082,7 @@ def main():
                 nm_steps = int(args.neural_match) if str(dev_nm) != "cpu" else min(120, int(args.neural_match))
                 emit_progress(91, f"Stage 1 neural match: {win_amp['name']} ({chs[0]}+{chs[-1]} ch, {nm_steps} steps)...")
                 stem_ref = channel_audio
-                s1_steps = max(80, int(nm_steps * 0.6))
+                s1_steps = max(80, int(nm_steps * 0.67))
                 s2_steps = max(60, nm_steps - s1_steps)
                 # Use single clean physical cabinet IR with bounded finish EQ (no leaky multi-IR softmax blend)
                 nj_s1, nm_info1 = anm.neural_album_match(
@@ -2424,14 +2424,16 @@ def main():
         try:
             import amp_neural_match as anm
             emit_progress(99, "Training independent Left & Right neural amps for Stereo & side voices...")
+            side_chs = tuple(min(64, max(8, int(c))) for c in str(args.widen).split(","))
             anm.train_stereo_side_voices(
                 preset, raw_performance, channel_audio,
                 mix_audio if is_full_mix else None, sr,
                 os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                 cab_bank=RIG_BANK if RIG_BANK is not None else None,
-                widen_channels=(48, 48),
-                same_amp_steps=160,
-                diff_amp_steps=320,
+                widen_channels=side_chs,
+                same_amp_steps=150,
+                diff_amp_steps=280,
+                device=nam_device(),
                 log=lambda m: print(m, flush=True),
             )
         except Exception as e:

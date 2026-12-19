@@ -24,7 +24,7 @@
 1. 🎙️ **Record your clean guitar DI** playing a riff straight inside TubeForge (or load a WAV/FLAC recording).
 2. 🎵 **Load any song** (WAV, MP3, FLAC). TubeForge scans the full track to line up your performance with the album guitar — even if you started recording seconds early or late.
 3. ⚡ **Press CAPTURE TONE.** A multi-stage GPU-accelerated neural engine isolates the stereo album guitars, screens 39 amp-only stock [NAM](https://github.com/sdatkinson/neural-amp-modeler) captures for tone, low fizz, ultrasonic speaker roll-off, and quiet idle floor, widens the winning neural amp to **32+32 channels (~86k weights, 6.3x larger than stock NAM)**, and trains independent neural chains for **Average**, **Left**, and **Right** stereo album channels.
-4. 🤘 **Play live in Mono or True Stereo.** Your finished rig runs locally at zero latency via a runtime-dispatched **AVX2 + FMA3** C++ engine (`~12–13%` of one CPU core in Mono) with editable Drive, Amp, Cabinet, Match EQ, 4-band Smart Gate, shared Stereo Convolution Reverb, Limiter, and Match Input controls. Flick the **Mono / Stereo** switch beside the preset selector at any time to unfold a parallel **Left / Right** pedalboard underneath and play two completely independent neural amps & cabinets in stereo!
+4. 🤘 **Play live in Mono or True Stereo.** Your finished rig runs locally at zero latency via a runtime-dispatched **AVX2 + FMA3** C++ engine (`~13–14%` of one CPU core in Mono) with editable Drive, Amp, Cabinet, **32-band interactive Match EQ (`40 Hz–16 kHz`)**, 4-band Smart Gate, shared Stereo Convolution Reverb, Limiter, Match Input, and header **IN / OUT** rotary trims. Flick the **Mono / Stereo** switch beside the preset selector at any time to split the centered **Smart Gate** into parallel **Left** and **Right** pedalboard chains (`Drive → Amp → Cabinet → Match EQ`) merging into one shared **Stereo Reverb**!
 
 Also included:
 - 🚪 **Smart Gate:** zero-latency 4-band noise expander (also shipped as a standalone **TubeForge Gate** VST3 for any other amp sim).
@@ -90,9 +90,10 @@ Raw DI + Full Mix Song
    ├─► 6. Stage 1: 4-Resolution Multi-Snapshot Neural Amp Training (single clean physical cab)
    │         • 256-pt pick snap · 512-pt chug transient & envelope · 2048-pt body · 4096-pt harmonics
    │         • 4-band harmonicity & inter-harmonic fizz suppression (1.25–8 kHz)
-   │         • Joint multi-level (-36 to +6 dB) + ±4 dB pickup jitter + -48 dB pickup-hum gate
-   ├─► 7. Stage 2: 60-Cabinet Re-Search + Ultrasonic Roll-Off Trim + Low-LR Neural Polish
-   ├─► 8. Stage 3: Fast Post-Neural Rig Control Polish (Input trim, Pedal Tone, Cab Low/High Cut)
+   │         • Full-range dynamic stability (-46 dB dying notes to +15 dB hot pickups + DI brightness tilt)
+   │         • True-idle silence floor (-88 to -62 dB) preserving 100% natural note sustain
+   ├─► 7. Stage 2: 60-Cabinet Anti-Fizz Re-Search + Cut-Only High-End Roll-Off + Low-LR Neural Polish
+   ├─► 8. Stage 3: Fast Post-Neural Rig Control Polish + 32-Band Graphic Match EQ (40 Hz–16 kHz)
    ├─► 9. Stereo Dual-Rig Training: Independent Left & Right Neural Amps + Waveform Phase Lock
    └─► 10. Real-Time C++ AVX2+FMA3 Mono / Dual-Rig Stereo Playback (Zero Latency)
 ```

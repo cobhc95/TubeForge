@@ -37,6 +37,11 @@ TubForgeAudioProcessor::TubForgeAudioProcessor()
         rig_.refs[i]=apvts.getRawParameterValue(tubforge::RigEffects::ids[i]);
         rigR_.refs[i]=apvts.getRawParameterValue(tubforge::RigEffects::idsR[i]);
     }
+    for (int i=0; i<tubforge::RigEffects::kEq32Bands; ++i)
+    {
+        rig_.eq32Refs[size_t(i)]=apvts.getRawParameterValue(tubforge::RigEffects::eq32Ids[i]);
+        rigR_.eq32Refs[size_t(i)]=apvts.getRawParameterValue(tubforge::RigEffects::eq32IdsR[i]);
+    }
     ampEngine_.prepare(44100.0);
     ampEngineR_.prepare(44100.0);
     adoptActiveProfile(0);
@@ -129,6 +134,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout TubForgeAudioProcessor::crea
     params.push_back(std::make_unique<juce::AudioParameterBool>(juce::ParameterID("eqOn",1),"Match EQ",true));
     for (auto id : {"eq100","eq250","eq800","eq2k","eq5k","eq8k"})
         add(id,id,-12,12,.1f,0);
+    for (int i=0; i<tubforge::RigEffects::kEq32Bands; ++i)
+    {
+        juce::String lbl = juce::String("EQ ") + tubforge::RigEffects::kEq32Labels[i] + " Hz";
+        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+            juce::ParameterID(tubforge::RigEffects::eq32Ids[i], 1), lbl,
+            juce::NormalisableRange<float>(-12.f, 12.f, 0.1f), 0.f));
+    }
     add("limInput","Limiter input dB",-12,18,.1f,0);
     add("limCeiling","Ceiling dB",-24,0,.1f,-.3f);
     add("limRelease","Release ms",5,800,1,60);
@@ -173,6 +185,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout TubForgeAudioProcessor::crea
     params.push_back(std::make_unique<juce::AudioParameterBool>(juce::ParameterID("r_eqOn", 1), "Right Match EQ", true));
     for (auto id : {"r_eq100","r_eq250","r_eq800","r_eq2k","r_eq5k","r_eq8k"})
         add(id,id,-12,12,.1f,0);
+    for (int i=0; i<tubforge::RigEffects::kEq32Bands; ++i)
+    {
+        juce::String lbl = juce::String("Right EQ ") + tubforge::RigEffects::kEq32Labels[i] + " Hz";
+        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+            juce::ParameterID(tubforge::RigEffects::eq32IdsR[i], 1), lbl,
+            juce::NormalisableRange<float>(-12.f, 12.f, 0.1f), 0.f));
+    }
     for (auto id : {"r_ampOn", "r_driveOn"})
         params.push_back(std::make_unique<juce::AudioParameterBool>(juce::ParameterID(id, 1),
             juce::String(id)=="r_ampOn" ? "Right Amp enabled" : "Right Drive enabled", true));
@@ -192,9 +211,11 @@ void TubForgeAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBloc
     rig_.pedal = {};
     rig_.lo.reset(); rig_.hi.reset(); rig_.envelope=1;
     for (auto& f : rig_.filters) f.reset();
+    for (auto& f : rig_.eq32Filters) f.reset();
     rigR_.pedal = {};
     rigR_.lo.reset(); rigR_.hi.reset(); rigR_.envelope=1;
     for (auto& f : rigR_.filters) f.reset();
+    for (auto& f : rigR_.eq32Filters) f.reset();
     smartGate_.prepare(currentSampleRate_);
     sgPost_.assign(8192, 1.0f); sgPostPos_ = 0;
     reverb_.prepare(currentSampleRate_, samplesPerBlock);
@@ -421,6 +442,7 @@ void TubForgeAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
             v = (std::abs(inR[i]) > 1e-6f) ? 0.5f * (inL[i] + inR[i]) : inL[i];
         else if (inL != nullptr)
             v = inL[i];
+        v *= inTrim_.getNextValue();
         if (recording && recPos < recCap)
             recBuffer_[recPos++] = v;
         return inputMatch.process(v);
@@ -428,7 +450,6 @@ void TubForgeAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
     // The rig: Smart Gate (off = the DI unchanged) -> amp -> the gate's opening after the amp.  The DI also goes to
     // the input meter and the tuner.
     auto gateDi = [&](float di, float& openGain) noexcept {
-        di*=inTrim_.getNextValue();
         inPeak = std::max(inPeak, std::abs(di));
         tunerRing_[tw++ & (kTunerRing - 1)] = di;
         const float gated = smartGate_.processSample(di);
@@ -507,7 +528,7 @@ void TubForgeAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
             }
         }
     }
-    // ---- the reverb: shared stereo room across L and R (off: dry L & R pass untouched)
+    // ---- the reverb: shared stereo room across L and R, then optional limiter, then master OUT knob (very last)
     if (outL != nullptr)
     {
         if (rig_.before) rig_.limit(outL, stereo ? outR : nullptr, numSamples);
@@ -515,8 +536,8 @@ void TubForgeAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
             reverb_.processStereo(outL, outR, outL, outR, numSamples);
         else
             reverb_.process(outL, outL, outR, numSamples);
-        trimOutput();
         if (!rig_.before) rig_.limit(outL,outR,numSamples);
+        trimOutput();
         outPeak = 0.0f;
         for (int i = 0; i < numSamples; ++i)
             outPeak = std::max(outPeak, std::max(std::abs(outL[i]), outR != nullptr ? std::abs(outR[i]) : 0.0f));
@@ -584,7 +605,7 @@ void TubForgeAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
         pvSource_ = nullptr;
         previewPlaying_.store(kPreviewNone);
     }
-    // ---- the reverb: the last stage, on the rig only; the song preview stays dry on top of it
+    // ---- the reverb: the last stage, on the rig only; the song preview stays dry on top of it, then master OUT knob (very last)
     if (reverbFits && outL != nullptr)
     {
         if (rig_.before) rig_.limit(rvRig_.data(), stereo ? rvRigR_.data() : nullptr, numSamples);
@@ -592,9 +613,7 @@ void TubForgeAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
             reverb_.processStereo(rvRig_.data(), rvRigR_.data(), outL, outR, numSamples);
         else
             reverb_.process(rvRig_.data(), outL, outR, numSamples);
-        trimOutput();
         if (!rig_.before) rig_.limit(outL,outR,numSamples);
-        outPeak = 0.0f;
         for (int i = 0; i < numSamples; ++i)
         {
             const auto k = static_cast<size_t>(i);
@@ -603,14 +622,16 @@ void TubForgeAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
             {
                 outL[i] += g * (rvSongL_[k] - outL[i]);
                 outR[i] += g * (rvSongR_[k] - outR[i]);
-                outPeak = std::max(outPeak, std::max(std::abs(outL[i]), std::abs(outR[i])));
             }
             else
             {
                 outL[i] += g * (rvSongL_[k] - outL[i]);
-                outPeak = std::max(outPeak, std::abs(outL[i]));
             }
         }
+        trimOutput();
+        outPeak = 0.0f;
+        for (int i = 0; i < numSamples; ++i)
+            outPeak = std::max(outPeak, std::max(std::abs(outL[i]), outR != nullptr ? std::abs(outR[i]) : 0.0f));
     }
     }
 
@@ -1451,6 +1472,12 @@ juce::var TubForgeAudioProcessor::profileToJson(const tubforge::AmpCaptureProfil
         obj->setProperty("matchVoices",juce::JSON::parse(juce::String(p.matchVoices)));
         obj->setProperty("matchVoice",p.matchVoice);
     }
+    if (p.hasMatchedEq32)
+    {
+        juce::Array<juce::var> eqArr;
+        for (float g : p.matchedEq32) eqArr.add(g);
+        obj->setProperty("matchEq32", eqArr);
+    }
     obj->setProperty("smartGateRangeDb", p.gatePlayRangeDb);
     obj->setProperty("targetCrestDb", p.targetCrestDb);
     obj->setProperty("capturedCrestDb", p.capturedCrestDb);
@@ -1698,6 +1725,14 @@ bool TubForgeAudioProcessor::jsonToProfile(const juce::var& v, tubforge::AmpCapt
         const auto& item=voices->getReference(out.matchVoice);
         out.matchedNotes=int(item["notes"]);
         out.matchedSections=int(item["sections"]);
+    }
+    out.matchedEq32.fill(0.0f);
+    out.hasMatchedEq32 = false;
+    if (auto* eqArr = v["matchEq32"].getArray(); eqArr && eqArr->size() == 32)
+    {
+        for (int i = 0; i < 32; ++i)
+            out.matchedEq32[size_t(i)] = juce::jlimit(-12.f, 12.f, float((*eqArr)[i]));
+        out.hasMatchedEq32 = true;
     }
     if (obj->hasProperty("smartGateRangeDb"))
         out.gatePlayRangeDb = static_cast<float>(obj->getProperty("smartGateRangeDb"));
@@ -2665,15 +2700,22 @@ bool TubForgeAudioProcessor::loadProfileFromFile(const juce::File& file)
     {
         // A freshly fitted preset stores the pedal in native units. A saved rig
         // uses normalized host parameters above. Older captures omit the knobs.
+        const bool hasEq32 = loaded.hasMatchedEq32;
         for (size_t i=0; i<rig_.refs.size(); ++i)
         {
             const auto id=tubforge::RigEffects::ids[i];
             if (auto* q=apvts.getParameter(id))
             {
                 const auto value=parsed[id];
-                const bool fitted=(i<6 || (i>=8 && i<=13)) && (value.isDouble() || value.isInt() || value.isInt64());
+                const bool isLegacyEq = (i>=8 && i<=13);
+                const bool fitted=(i<6 || (isLegacyEq && !hasEq32)) && (value.isDouble() || value.isInt() || value.isInt64());
                 q->setValueNotifyingHost(fitted ? q->convertTo0to1(float(value)) : q->getDefaultValue());
             }
+        }
+        for (int i=0; i<tubforge::RigEffects::kEq32Bands; ++i)
+        {
+            if (auto* q=apvts.getParameter(tubforge::RigEffects::eq32Ids[i]))
+                q->setValueNotifyingHost(hasEq32 ? q->convertTo0to1(loaded.matchedEq32[size_t(i)]) : q->getDefaultValue());
         }
     }
     tubforge::fitCabToRate(loaded, hostRate_.load());
@@ -3019,6 +3061,10 @@ void TubForgeAudioProcessor::syncRightFromLeftParams()
         if (auto* src = apvts.getParameter(pair[0]))
             if (auto* dst = apvts.getParameter(pair[1]))
                 dst->setValueNotifyingHost(src->getValue());
+    for (int i = 0; i < tubforge::RigEffects::kEq32Bands; ++i)
+        if (auto* src = apvts.getParameter(tubforge::RigEffects::eq32Ids[i]))
+            if (auto* dst = apvts.getParameter(tubforge::RigEffects::eq32IdsR[i]))
+                dst->setValueNotifyingHost(src->getValue());
 }
 
 // Recall a matched voice (Average / Left / Right) into channel 0 (Left/Mono) or channel 1 (Right).
@@ -3081,6 +3127,14 @@ bool TubForgeAudioProcessor::applyVoiceToChannel(const tubforge::AmpCaptureProfi
         p.matchedSpectrumDb[size_t(i)] = float((*matched)[i]);
     }
 
+    auto* eq32Arr = item["matchEq32"].getArray();
+    const bool hasVoiceEq32 = (eq32Arr && eq32Arr->size() == 32);
+    p.matchedEq32.fill(0.0f);
+    p.hasMatchedEq32 = hasVoiceEq32;
+    if (hasVoiceEq32)
+        for (int i = 0; i < 32; ++i)
+            p.matchedEq32[size_t(i)] = juce::jlimit(-12.f, 12.f, float((*eq32Arr)[i]));
+
     {
         std::lock_guard<std::mutex> lock(profileMutex_);
         if (channel == 0 && activeProfile_.matchVoices != src.matchVoices) return false;
@@ -3104,6 +3158,8 @@ bool TubForgeAudioProcessor::applyVoiceToChannel(const tubforge::AmpCaptureProfi
             dst.matchScorePercent = p.matchScorePercent;
             dst.targetSpectrumDb = p.targetSpectrumDb;
             dst.matchedSpectrumDb = p.matchedSpectrumDb;
+            dst.matchedEq32 = p.matchedEq32;
+            dst.hasMatchedEq32 = p.hasMatchedEq32;
             voiceCabDirty_.store(true);
         }
         profileGen_.fetch_add(1);
@@ -3123,8 +3179,19 @@ bool TubForgeAudioProcessor::applyVoiceToChannel(const tubforge::AmpCaptureProfi
         channel == 1 ? "r_eq800" : "eq800", channel == 1 ? "r_eq2k"  : "eq2k",
         channel == 1 ? "r_eq5k"  : "eq5k",  channel == 1 ? "r_eq8k"  : "eq8k"
     };
-    for (int i = 0; i < 6; ++i)
-        setNative(eqIds[i], juce::jlimit(-12.f, 12.f, float((*gains)[i])));
+    const auto* eq32ParamIds = (channel == 1) ? tubforge::RigEffects::eq32IdsR : tubforge::RigEffects::eq32Ids;
+    if (hasVoiceEq32)
+    {
+        for (int i = 0; i < 6; ++i) setNative(eqIds[i], 0.f);
+        for (int i = 0; i < 32; ++i)
+            setNative(eq32ParamIds[i], juce::jlimit(-12.f, 12.f, float((*eq32Arr)[i])));
+    }
+    else
+    {
+        for (int i = 0; i < 32; ++i) setNative(eq32ParamIds[i], 0.f);
+        for (int i = 0; i < 6; ++i)
+            setNative(eqIds[i], juce::jlimit(-12.f, 12.f, float((*gains)[i])));
+    }
 
     // Recall per-voice pedal & cab cut settings if stored inside the voice
     static constexpr const char* kVoiceCtrl[][2] = {

@@ -752,6 +752,19 @@ TubForgeMainView::TubForgeMainView(TubForgeAudioProcessor& p)
                         "100 Hz","250 Hz","800 Hz","2 kHz","5 kHz","8 kHz","Input dB","Ceiling dB","Release ms"};
     for(int i=0;i<15;++i)
         setupKnob(fxKnobs_[i],fxLabels_[i],names[i],tubforge::RigEffects::ids[i<6?i+1:i+2],fxAtt_[i]);
+    addChildComponent(eq32View_);
+    eq32View_.onChange = [this] { refreshRig(); };
+    addChildComponent(eqFlatBtn_);
+    eqFlatBtn_.setTooltip("Flatten all 32 Match EQ bands to 0.0 dB for the selected channel.");
+    eqFlatBtn_.onClick = [this] {
+        const int ch = activeChannel();
+        const auto* ids32 = (ch == 1) ? tubforge::RigEffects::eq32IdsR : tubforge::RigEffects::eq32Ids;
+        const auto* ids6  = (ch == 1) ? tubforge::RigEffects::idsR : tubforge::RigEffects::ids;
+        for (int i = 0; i < 32; ++i) setParam(ids32[i], 0.0f);
+        for (int i = 0; i < 6; ++i)  setParam(ids6[i + 8], 0.0f);
+        eq32View_.repaint();
+        refreshRig();
+    };
     for (auto* b:{&match_,&prev_,&next_,&add_,&remove_,&swap_,&train_,&library_}) addAndMakeVisible(b);
     for (auto* l:{&section_,&pageLabel_}) { addAndMakeVisible(l); l->setColour(juce::Label::textColourId,kAccentOrange); }
     match_.setColour(juce::TextButton::buttonColourId,kAccentOrange);
@@ -777,15 +790,28 @@ TubForgeMainView::TubForgeMainView(TubForgeAudioProcessor& p)
         const auto& curAmp = (ch == 1) ? ampNameR_ : ampName_;
         for (auto& a:amps_) if(a.name==curAmp && a.usable){ processor_.startTrainAmp(a.file,a.name,ch); break; }
     };
-    for(auto* trim:{&masterIn_,&masterOut_}) {
-        addAndMakeVisible(*trim);
-        trim->setSliderStyle(juce::Slider::LinearHorizontal);
-        trim->setTextBoxStyle(juce::Slider::TextBoxRight,false,61,22);
-        trim->setTextValueSuffix(" dB");
-        trim->setDoubleClickReturnValue(true,0);
-        trim->setTooltip(trim==&masterIn_ ? "Manual input before the gate and drive. Recording and calibration use raw DI."
-                                        : "Manual rig output after reverb and before a final limiter. Double-click for unity.");
-    }
+    auto setupHeaderKnob = [&](juce::Slider& knob, juce::Label& lbl, const char* title, const char* tip) {
+        addAndMakeVisible(knob);
+        knob.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+        knob.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 58, 13);
+        knob.setColour(juce::Slider::rotarySliderFillColourId, kAccentOrange);
+        knob.setColour(juce::Slider::rotarySliderOutlineColourId, kBorderCol);
+        knob.setColour(juce::Slider::thumbColourId, kTextPrimary);
+        knob.setColour(juce::Slider::textBoxTextColourId, tubforge::look::kAmber);
+        knob.setColour(juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+        knob.setTextValueSuffix(" dB");
+        knob.setDoubleClickReturnValue(true, 0.0);
+        knob.setTooltip(tip);
+        addAndMakeVisible(lbl);
+        lbl.setText(title, juce::dontSendNotification);
+        lbl.setJustificationType(juce::Justification::centred);
+        lbl.setFont(juce::FontOptions(10.0f, juce::Font::bold));
+        lbl.setColour(juce::Label::textColourId, kTextMuted);
+    };
+    setupHeaderKnob(masterIn_, masterInLbl_, "IN",
+                    "Master input trim: the very first stage entering TubeForge (before Match Input, Gate, Drive and Amp). Double-click for 0 dB.");
+    setupHeaderKnob(masterOut_, masterOutLbl_, "OUT",
+                    "Master output trim: the very last stage leaving TubeForge (after Reverb and Limiter). Double-click for 0 dB.");
     using TrimAttachment=juce::AudioProcessorValueTreeState::SliderAttachment;
     masterInAtt_=std::make_unique<TrimAttachment>(processor_.apvts,"masterIn",masterIn_);
     masterOutAtt_=std::make_unique<TrimAttachment>(processor_.apvts,"masterOut",masterOut_);
@@ -1027,6 +1053,7 @@ void TubForgeMainView::bindChannelControls(int channel)
     }
     spectrumDisplay_.setProfile(processor_.getActiveProfileCopy(activeChannel()));
     spectrumDisplay_.repaint();
+    eq32View_.setChannel(activeChannel());
 }
 
 void TubForgeMainView::selectBlock(int which, int channel)
@@ -1055,7 +1082,206 @@ void TubForgeMainView::selectBlock(int which, int channel)
 namespace {
 const juce::StringArray pedalNames{"Off","Boost","Green OD","Crunch","Preamp"};
 const juce::StringArray eqNames{"Matched","Mid lift","Warm","Bright"};
-const int shapes[4][6]{{0,0,0,0,0,0},{0,-1,3,2,0,0},{3,1,0,0,-2,-3},{-2,-1,0,1,2,3}};
+// Smooth 32-band musical offsets (in dB) layered on top of the active voice's matchedEq32 curve
+const float eq32Shapes[4][32] = {
+    // 0: Matched (0 offset -> restores exact matched 32-band curve)
+    { 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0 },
+    // 1: Mid lift (+2.5 dB punch around 630 Hz - 2 kHz, tight low-mids)
+    { 0,0,0,0,0,0,-0.4f,-0.8f, -1.0f,-0.5f,0.4f,1.2f,2.0f,2.6f,2.5f,2.2f,
+      1.8f,1.4f,0.8f,0.3f,0,0,0,0, 0,0,0,0,0,0,0,0 },
+    // 2: Warm (gentle low-mid warmth + smooth high-end fizz roll-off above 3.5 kHz)
+    { 0.6f,1.0f,1.4f,1.8f,1.8f,1.5f,1.0f,0.6f, 0.3f,0,0,0,0,0,0,0,
+      -0.2f,-0.4f,-0.8f,-1.2f,-1.6f,-2.0f,-2.5f,-3.0f, -3.5f,-4.0f,-4.5f,-5.0f,-5.5f,-6.0f,-6.5f,-7.0f },
+    // 3: Bright (tighter lows + crisp upper-mid presence around 2-5 kHz, clean ultrasonic)
+    { -1.8f,-1.6f,-1.4f,-1.2f,-1.0f,-0.8f,-0.5f,-0.3f, 0,0,0,0,0,0,0.3f,0.6f,
+      1.0f,1.4f,1.8f,2.0f,2.2f,2.0f,1.6f,1.2f, 0.8f,0.4f,0,0,0,0,0,0 }
+};
+}
+
+// ============================================================================
+// Interactive 32-Band Graphic Match EQ (40 Hz .. 16 kHz)
+// ============================================================================
+juce::Rectangle<float> TubForgeMainView::MatchEq32View::plotArea() const noexcept
+{
+    return getLocalBounds().toFloat().reduced(12.0f, 10.0f).withTrimmedLeft(34.0f).withTrimmedTop(16.0f).withTrimmedBottom(22.0f);
+}
+
+int TubForgeMainView::MatchEq32View::bandAtX(float x) const noexcept
+{
+    const auto r = plotArea();
+    const float t = (x - r.getX()) / std::max(1.0f, r.getWidth());
+    return juce::jlimit(0, tubforge::RigEffects::kEq32Bands - 1, int(std::floor(t * tubforge::RigEffects::kEq32Bands)));
+}
+
+float TubForgeMainView::MatchEq32View::dbAtY(float y) const noexcept
+{
+    const auto r = plotArea();
+    const float t = 1.0f - (y - r.getY()) / std::max(1.0f, r.getHeight());
+    const float db = juce::jlimit(-12.0f, 12.0f, -12.0f + t * 24.0f);
+    return std::round(db * 10.0f) * 0.1f;
+}
+
+void TubForgeMainView::MatchEq32View::setBandDb(int band, float db)
+{
+    band = juce::jlimit(0, tubforge::RigEffects::kEq32Bands - 1, band);
+    if (auto* p = apvts_.getParameter(paramId(band)))
+    {
+        p->beginChangeGesture();
+        p->setValueNotifyingHost(p->convertTo0to1(juce::jlimit(-12.0f, 12.0f, db)));
+        p->endChangeGesture();
+    }
+}
+
+void TubForgeMainView::MatchEq32View::paint(juce::Graphics& g)
+{
+    const auto bounds = getLocalBounds().toFloat();
+    g.setColour(juce::Colour(0xff10141c));
+    g.fillRoundedRectangle(bounds, 7.0f);
+    g.setColour(kBorderCol);
+    g.drawRoundedRectangle(bounds.reduced(0.5f), 7.0f, 1.0f);
+
+    const auto r = plotArea();
+    const int N = tubforge::RigEffects::kEq32Bands;
+    const float bw = r.getWidth() / float(N);
+    const juce::Colour accent = (channel_ == 1) ? kAccentCyan : kAccentOrange;
+
+    // Subtle tint over the fine 1/6-oct high-end tailoring zone (bands 18..29: 2.5 kHz .. 10 kHz)
+    g.setColour(accent.withAlpha(0.045f));
+    g.fillRect(r.getX() + 18.0f * bw, r.getY(), 12.0f * bw, r.getHeight());
+
+    // Horizontal dB gridlines (+12, +6, 0, -6, -12)
+    g.setFont(juce::FontOptions(9.5f));
+    for (int db : { 12, 6, 0, -6, -12 })
+    {
+        const float y = r.getY() + (12.0f - float(db)) / 24.0f * r.getHeight();
+        g.setColour(db == 0 ? juce::Colour(0xff4a5568) : juce::Colour(0xff1f2633));
+        g.drawHorizontalLine(int(std::round(y)), r.getX(), r.getRight());
+        g.setColour(kTextMuted);
+        g.drawText((db > 0 ? "+" : "") + juce::String(db), int(r.getX() - 34), int(y - 6), 29, 12, juce::Justification::centredRight);
+    }
+
+    // Header label + live band readout
+    g.setFont(juce::FontOptions(10.5f, juce::Font::bold));
+    g.setColour(kTextMuted);
+    g.drawText("32-BAND MATCH EQ   (DRAG TO SCULPT  /  DOUBLE-CLICK BAND TO ZERO)",
+               int(r.getX()), int(bounds.getY() + 5), 440, 14, juce::Justification::centredLeft);
+    const int activeIdx = dragging_ ? dragBand_ : hoverBand_;
+    if (activeIdx >= 0 && activeIdx < N)
+    {
+        const float db = bandDb(activeIdx);
+        const juce::String sign = db > 0.05f ? "+" : "";
+        const juce::String readout = juce::String(tubforge::RigEffects::kEq32Labels[activeIdx]) + " Hz : "
+                                   + sign + juce::String(db, 1) + " dB";
+        g.setColour(accent);
+        g.drawText(readout, int(r.getRight() - 180), int(bounds.getY() + 5), 180, 14, juce::Justification::centredRight);
+    }
+
+    const float zeroY = r.getY() + 0.5f * r.getHeight();
+    juce::Path curve, fillPath;
+    for (int i = 0; i < N; ++i)
+    {
+        const float db = bandDb(i);
+        const float cx = r.getX() + (float(i) + 0.5f) * bw;
+        const float y = r.getY() + (12.0f - db) / 24.0f * r.getHeight();
+
+        // Subtle track column
+        const bool isHi = (i == hoverBand_ || (dragging_ && i == dragBand_));
+        g.setColour(isHi ? accent.withAlpha(0.14f) : juce::Colour(0xff161c27));
+        g.fillRoundedRectangle(r.getX() + float(i) * bw + 2.0f, r.getY(), std::max(3.0f, bw - 4.0f), r.getHeight(), 2.0f);
+
+        // Bar from 0 dB to value
+        const float top = std::min(y, zeroY);
+        const float h = std::max(2.0f, std::abs(y - zeroY));
+        g.setColour(accent.withAlpha(isHi ? 0.92f : (std::abs(db) < 0.05f ? 0.25f : 0.65f)));
+        g.fillRoundedRectangle(r.getX() + float(i) * bw + 3.0f, top, std::max(2.0f, bw - 6.0f), h, 2.0f);
+
+        // Cap dot
+        g.setColour(isHi ? juce::Colours::white : accent.brighter(0.3f));
+        g.fillEllipse(cx - 2.5f, y - 2.5f, 5.0f, 5.0f);
+
+        if (i == 0)
+        {
+            curve.startNewSubPath(cx, y);
+            fillPath.startNewSubPath(cx, zeroY);
+            fillPath.lineTo(cx, y);
+        }
+        else
+        {
+            curve.lineTo(cx, y);
+            fillPath.lineTo(cx, y);
+        }
+        if (i == N - 1)
+        {
+            fillPath.lineTo(cx, zeroY);
+            fillPath.closeSubPath();
+        }
+    }
+    g.setColour(accent.withAlpha(0.11f));
+    g.fillPath(fillPath);
+    g.setColour(accent.withAlpha(0.85f));
+    g.strokePath(curve, juce::PathStrokeType(1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+    // Frequency labels along bottom (every 2nd band for crisp spacing)
+    g.setFont(juce::FontOptions(9.0f));
+    for (int i = 0; i < N; i += 2)
+    {
+        const float cx = r.getX() + (float(i) + 0.5f) * bw;
+        g.setColour((i == hoverBand_) ? kTextPrimary : kTextMuted);
+        g.drawText(tubforge::RigEffects::kEq32Labels[i], int(cx - bw), int(r.getBottom() + 4), int(bw * 2.0f), 14, juce::Justification::centred);
+    }
+}
+
+void TubForgeMainView::MatchEq32View::mouseDown(const juce::MouseEvent& e)
+{
+    dragging_ = true;
+    const int b = bandAtX(float(e.x));
+    dragBand_ = hoverBand_ = b;
+    setBandDb(b, dbAtY(float(e.y)));
+    repaint();
+    if (onChange) onChange();
+}
+
+void TubForgeMainView::MatchEq32View::mouseDrag(const juce::MouseEvent& e)
+{
+    if (!dragging_) return;
+    const int b = bandAtX(float(e.x));
+    const float db = dbAtY(float(e.y));
+    if (dragBand_ >= 0 && std::abs(b - dragBand_) > 1)
+    {
+        const int lo = std::min(dragBand_, b), hi = std::max(dragBand_, b);
+        const float startDb = bandDb(dragBand_);
+        for (int i = lo; i <= hi; ++i)
+        {
+            const float t = float(i - dragBand_) / float(b - dragBand_);
+            setBandDb(i, startDb + t * (db - startDb));
+        }
+    }
+    else
+        setBandDb(b, db);
+    dragBand_ = hoverBand_ = b;
+    repaint();
+    if (onChange) onChange();
+}
+
+void TubForgeMainView::MatchEq32View::mouseUp(const juce::MouseEvent&)
+{
+    dragging_ = false;
+    dragBand_ = -1;
+    repaint();
+}
+
+void TubForgeMainView::MatchEq32View::mouseMove(const juce::MouseEvent& e)
+{
+    const int b = plotArea().contains(e.position) ? bandAtX(float(e.x)) : -1;
+    if (b != hoverBand_) { hoverBand_ = b; repaint(); }
+}
+
+void TubForgeMainView::MatchEq32View::mouseDoubleClick(const juce::MouseEvent& e)
+{
+    const int b = bandAtX(float(e.x));
+    setBandDb(b, 0.0f);
+    repaint();
+    if (onChange) onChange();
 }
 
 void TubForgeMainView::chooseModel(int slot)
@@ -1071,9 +1297,17 @@ void TubForgeMainView::chooseModel(int slot)
     if (block_==RigCard::Drive) { setParam(ch==1?"r_rigDrive":"rigDrive",float(slot+1)); setParam(ch==1?"r_driveOn":"driveOn",1); }
     if (block_==RigCard::Equalizer)
     {
-        const auto* ids = (ch == 1) ? tubforge::RigEffects::idsR : tubforge::RigEffects::ids;
-        for(int i=0;i<6;++i) setParam(ids[i+8],float(shapes[slot][i]));
+        const auto* ids6  = (ch == 1) ? tubforge::RigEffects::idsR : tubforge::RigEffects::ids;
+        const auto* ids32 = (ch == 1) ? tubforge::RigEffects::eq32IdsR : tubforge::RigEffects::eq32Ids;
+        const auto prof = processor_.getActiveProfileCopy(ch);
+        for (int i = 0; i < 6; ++i) setParam(ids6[i + 8], 0.0f);
+        for (int i = 0; i < 32; ++i)
+        {
+            const float base = prof.hasMatchedEq32 ? prof.matchedEq32[size_t(i)] : 0.0f;
+            setParam(ids32[i], juce::jlimit(-12.0f, 12.0f, base + eq32Shapes[slot][i]));
+        }
         setParam(ch==1?"r_eqOn":"eqOn",1);
+        eq32View_.repaint();
     }
     refreshRig();
 }
@@ -1117,19 +1351,27 @@ void TubForgeMainView::refreshRig()
     }
     bool gate=value("sgOn")>.5f, room=value("rvOn")>.5f, cab=value("cabEnabled")>.5f, eq=value("eqOn")>.5f;
     bool cabR=value("r_cabEnabled")>.5f, eqR=value("r_eqOn")>.5f;
-    auto findEqShape = [&](const char* const* ids) {
+    auto findEqShape = [&](int channelIdx) {
+        const auto* ids32 = (channelIdx == 1) ? tubforge::RigEffects::eq32IdsR : tubforge::RigEffects::eq32Ids;
+        const auto prof = processor_.getActiveProfileCopy(channelIdx);
         int s=-1;
         for(int k=0;k<4;++k)
         {
             bool same=true;
-            for(int j=0;j<6;++j) same &= std::abs(value(ids[j+8])-shapes[k][j])<.02f;
+            for(int j=0;j<32;++j)
+            {
+                const float base = prof.hasMatchedEq32 ? prof.matchedEq32[size_t(j)] : 0.0f;
+                const float target = juce::jlimit(-12.0f, 12.0f, base + eq32Shapes[k][j]);
+                if (std::abs(value(ids32[j]) - target) > 0.15f) { same = false; break; }
+            }
             if (same) s=k;
         }
         return s;
     };
-    int shape = findEqShape(tubforge::RigEffects::ids);
-    int shapeR = findEqShape(tubforge::RigEffects::idsR);
+    int shape = findEqShape(0);
+    int shapeR = findEqShape(1);
     const int activeShape = (ch == 1) ? shapeR : shape;
+    eq32View_.setChannel(ch);
 
     const juce::String headings[]{"SMART GATE","DRIVE","AMP","CABINET","MATCH EQ","REVERB","LIMITER"};
     auto shortName=[](const juce::String& name){
@@ -1207,7 +1449,7 @@ void TubForgeMainView::refreshRig()
         }
         else if(block_==RigCard::Drive)
             card.configure(block_,{},pedalNames[j+1],juce::StringArray{"Clean boost","Mid-focused overdrive","Hard drive","Full-range drive"}[j],activeDrive==j+1,true,j+1);
-        else card.configure(block_,{},eqNames[j],j?"Six-band trim":"Zero trim",activeShape==j,true,j);
+        else card.configure(block_,{},eqNames[j],j?"32-band tilt":"Matched 32-band",activeShape==j,true,j);
     }
 }
 
@@ -1493,22 +1735,61 @@ void TubForgeMainView::paint(juce::Graphics& g)
 
     if(libraryOpen_) return;
     const int dy = stereoShown_ ? 96 : 0;
-    g.setColour(kBorderCol);
     if (!stereoShown_)
     {
+        g.setColour(kBorderCol);
         g.fillRect(20,228,830,3);
     }
     else
     {
-        g.fillRect(20,217,830,3);
-        g.fillRect(20,331,830,3);
-        g.setFont(juce::FontOptions(11.f, juce::Font::bold));
+        const int yL = 217, yR = 331, yMid = 274;
+        const int gateR = blocks_[0].getRight();
+        const int midL  = blocks_[1].getX();
+        const int midR  = blocks_[4].getRight();
+        const int rightSharedIdx = (hasLimit_ && before_) ? 6 : 5;
+        const int revL  = blocks_[rightSharedIdx].getX();
+
+        // Horizontal cables through the L & R middle chains and right shared blocks
+        g.setColour(kBorderCol);
+        g.fillRect(midL + 4, yL - 1, (midR - midL) - 8, 3);
+        g.fillRect(midL + 4, yR - 1, (midR - midL) - 8, 3);
+        g.fillRect(revL + 4, yMid - 1, (hasLimit_ ? 856 : 842) - (revL + 4), 3);
+
+        auto drawArrowHead = [&](float tipX, float tipY, juce::Colour col) {
+            juce::Path tri;
+            tri.addTriangle(tipX, tipY, tipX - 6.5f, tipY - 4.0f, tipX - 6.5f, tipY + 4.0f);
+            g.setColour(col);
+            g.fillPath(tri);
+        };
+        auto drawElbowArrow = [&](float x0, float y0, float xm, float x1, float y1, juce::Colour col) {
+            juce::Path p;
+            p.startNewSubPath(x0, y0);
+            p.lineTo(xm, y0);
+            p.lineTo(xm, y1);
+            p.lineTo(x1 - 5.0f, y1);
+            g.setColour(col);
+            g.strokePath(p, juce::PathStrokeType(2.2f, juce::PathStrokeType::mitered, juce::PathStrokeType::rounded));
+            drawArrowHead(x1, y1, col);
+        };
+
+        // Split arrows from shared Smart Gate -> Top (L) & Bottom (R) chains
+        const float splitX = float(gateR + midL) * 0.5f - 1.0f;
+        drawElbowArrow(float(gateR), float(yMid), splitX, float(midL), float(yL), kAccentOrange);
+        drawElbowArrow(float(gateR), float(yMid), splitX, float(midL), float(yR), kAccentCyan);
+
+        // Merge arrows from Top (L) & Bottom (R) chains -> shared Stereo Reverb / Limiter
+        const float mergeX = float(midR + revL) * 0.5f + 1.0f;
+        drawElbowArrow(float(midR), float(yL), mergeX, float(revL), float(yMid - 7), kAccentOrange);
+        drawElbowArrow(float(midR), float(yR), mergeX, float(revL), float(yMid + 7), kAccentCyan);
+
+        // Clean L / R labels beside the split arrows
+        g.setFont(juce::FontOptions(11.5f, juce::Font::bold));
         g.setColour(kAccentOrange);
-        g.drawText("L", 2, 207, 13, 20, juce::Justification::centred);
+        g.drawText("L", int(splitX) + 1, yL - 17, 14, 15, juce::Justification::centred);
         g.setColour(kAccentCyan);
-        g.drawText("R", 2, 321, 13, 20, juce::Justification::centred);
+        g.drawText("R", int(splitX) + 1, yR + 3, 14, 15, juce::Justification::centred);
     }
-    auto status=juce::Rectangle<int>(16,299+dy,501,26);
+    auto status=juce::Rectangle<int>(16,299+dy,848,26);
     g.setColour(kPanelBg);
     g.fillRoundedRectangle(status.toFloat(),4);
     if(processor_.isCapturing())
@@ -1519,12 +1800,10 @@ void TubForgeMainView::paint(juce::Graphics& g)
     g.setColour(kTextPrimary);
     g.setFont(juce::FontOptions(12.f));
     g.drawText(noticeTicks_>0?gearNotice_:statusText_,status.reduced(8,0),juce::Justification::centredLeft);
-    g.drawText("IN",519,299+dy,24,26,juce::Justification::centred);
-    g.drawText("OUT",685,299+dy,33,26,juce::Justification::centred);
     if(!matching_ && block_!=RigCard::Gate && block_!=RigCard::Reverb)
     {
         g.setColour(kPanelBg);
-        g.fillRoundedRectangle(12,330+dy,856,388,7);
+        g.fillRoundedRectangle(12.0f, float(330 + dy), 856.0f, 388.0f, 7.0f);
         g.setColour(kBorderCol);
 
         g.drawHorizontalLine(366+dy,22,858);
@@ -1541,9 +1820,19 @@ void TubForgeMainView::resized()
 {
     const bool stereo = stereoShown_;
     const int dy = stereo ? 96 : 0;
-    // Header buttons
-    tuner_.setBounds(290, 5, (isStandalone() ? getWidth() - 16 : meterX() - 8) - 290, 44);   // the program has its meters beside STANDBY
+    // Header bar: Logo | Check Update | Tuner (slightly narrower) | IN knob | OUT knob | [VST3 IN/OUT Meters]
+    const int knobW = 60, knobGap = 4;
+    const int rightEdge = isStandalone() ? (getWidth() - 16) : (meterX() - 6);
+    const int outX = rightEdge - knobW;
+    const int inX  = outX - knobGap - knobW;
+    tuner_.setBounds(290, 5, (inX - 8) - 290, 44);
     updatesBtn_.setBounds(186, 17, 96, 20);                   // right of the name, small
+    masterInLbl_.setBounds(inX, 1, knobW, 11);
+    masterIn_.setBounds(inX, 11, knobW, 42);
+    masterOutLbl_.setBounds(outX, 1, knobW, 11);
+    masterOut_.setBounds(outX, 11, knobW, 42);
+    masterIn_.setVisible(true);  masterInLbl_.setVisible(true);
+    masterOut_.setVisible(true); masterOutLbl_.setVisible(true);
     // second row: the program at the left, the tabs at the right in the order of the signal
     programBar_.setBounds(16,58,437,26);
     library_.setBounds(759,58,105,26);
@@ -1562,8 +1851,6 @@ void TubForgeMainView::resized()
     const bool limiting=edit&&block_==RigCard::Limiter;
     const bool input=main&&(matching_||amp);
     gateShown_=!input;
-    place(masterIn_,main,543,299+dy,141,26);
-    place(masterOut_,main,718,299+dy,146,26);
     place(match_,main,16,126,182,28);
     match_.setButtonText(matching_?"Close match":"Match song");
     place(presetBox_,main,16,91,254,29);
@@ -1574,20 +1861,60 @@ void TubForgeMainView::resized()
     place(spectrumDisplay_,main,463,56,403,101);
     rigLabel_.setVisible(false);
     limiterToggle_.setVisible(false);
-    int x=16;
-    const int rowY = stereo ? 162 : 166;
-    const int rowH = stereo ? 110 : 127;
-    const int rowRY = 276;
-    for(int i=0;i<7;++i)
+    if (!stereo)
     {
-        int idx=hasLimit_&&before_&&i>=5?11-i:i;
-        int w=hasLimit_?(i==2?158:i==3?124:104):(i==2?183:i==3?143:113);
-        const bool showSlot = main && (i!=6 || hasLimit_);
-        place(blocks_[idx], showSlot, x, rowY, w, rowH);
-        place(blocksR_[idx], showSlot && stereo, x, rowRY, w, rowH);
-        if(i!=6||hasLimit_)x+=w+7;
+        int x=16;
+        for(int i=0;i<7;++i)
+        {
+            int idx=hasLimit_&&before_&&i>=5?11-i:i;
+            int w=hasLimit_?(i==2?158:i==3?124:104):(i==2?183:i==3?143:113);
+            const bool showSlot = main && (i!=6 || hasLimit_);
+            place(blocks_[idx], showSlot, x, 166, w, 127);
+            blocksR_[idx].setVisible(false);
+            if(i!=6||hasLimit_)x+=w+7;
+        }
+        place(add_,main&&!hasLimit_,x,211,34,34);
     }
-    place(add_,main&&!hasLimit_,x, stereo ? 257 : 211, 34, 34);
+    else
+    {
+        // Stereo split-and-merge pedalboard:
+        // 1 shared Smart Gate (centered) -> splits via 2 arrows to L (top) & R (bottom) Drive/Amp/Cab/EQ
+        // -> merges via 2 arrows into 1 shared Stereo Reverb (and 1 shared Limiter if added).
+        const int rowY = 162, rowH = 110, rowRY = 276;
+        const int sharedY = 213, sharedH = 122;
+        for (int i = 0; i < 7; ++i) blocksR_[i].setVisible(false);
+
+        if (!hasLimit_)
+        {
+            place(blocks_[0], main, 16, sharedY, 104, sharedH);
+            const int midX[4] = { 150, 260, 434, 570 };
+            const int midW[4] = { 104, 168, 130, 104 };
+            for (int k = 0; k < 4; ++k)
+            {
+                place(blocks_[k + 1],  main, midX[k], rowY,  midW[k], rowH);
+                place(blocksR_[k + 1], main, midX[k], rowRY, midW[k], rowH);
+            }
+            place(blocks_[5], main, 704, sharedY, 110, sharedH);
+            blocks_[6].setVisible(false);
+            place(add_, main, 824, 257, 34, 34);
+        }
+        else
+        {
+            place(blocks_[0], main, 16, sharedY, 94, sharedH);
+            const int midX[4] = { 136, 233, 386, 505 };
+            const int midW[4] = {  92, 148, 114,  92 };
+            for (int k = 0; k < 4; ++k)
+            {
+                place(blocks_[k + 1],  main, midX[k], rowY,  midW[k], rowH);
+                place(blocksR_[k + 1], main, midX[k], rowRY, midW[k], rowH);
+            }
+            const int firstRight  = before_ ? 6 : 5;
+            const int secondRight = before_ ? 5 : 6;
+            place(blocks_[firstRight],  main, 623, sharedY, 116, sharedH);
+            place(blocks_[secondRight], main, 745, sharedY, 116, sharedH);
+            add_.setVisible(false);
+        }
+    }
     place(gatePanel_,edit&&block_==RigCard::Gate,0,326+dy,880,402);
     place(reverbPanel_,edit&&block_==RigCard::Reverb,0,326+dy,880,402);
     const bool browse=edit&&block_!=RigCard::Gate&&block_!=RigCard::Reverb;
@@ -1646,8 +1973,13 @@ void TubForgeMainView::resized()
     for(int i=0;i<9;++i)knob(i,9,*sliders[i],*labels[i],amp,565+dy);
     for(int i=0;i<15;++i){
         int kind=i<3?1:i<6?3:i<12?4:6;
-        knob(kind==4?i-6:i%3,kind==4?6:3,fxKnobs_[i],fxLabels_[i],browse&&block_==kind,(limiting?432:523)+dy);
+        // Replaced 6 legacy EQ knobs with interactive 32-band graphic Match EQ below
+        const bool showKnob = (kind != 4) && browse && block_ == kind;
+        knob(kind==4?i-6:i%3,kind==4?6:3,fxKnobs_[i],fxLabels_[i],showKnob,(limiting?432:523)+dy);
     }
+    const bool showEq32 = browse && block_ == RigCard::Equalizer;
+    place(eqFlatBtn_, showEq32, 766, 334 + dy, 98, 28);
+    place(eq32View_, showEq32, 16, 496 + dy, 848, 210);
     cabToggle_.setVisible(false);
     settingsRow_.setVisible(false);
 

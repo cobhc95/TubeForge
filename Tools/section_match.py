@@ -3,10 +3,10 @@ import numpy as np
 from scipy import signal
 from scipy.optimize import least_squares
 if __package__:
-    from .rig_bank import eq_basis, apply_post_eq, KEYS
+    from .rig_bank import eq_basis, apply_post_eq, apply_eq32, fit_eq32, KEYS
     from .trust_mask import align, reference_render, GRID
 else:
-    from rig_bank import eq_basis, apply_post_eq, KEYS
+    from rig_bank import eq_basis, apply_post_eq, apply_eq32, fit_eq32, KEYS
     from trust_mask import align, reference_render, GRID
 
 EDGES = np.geomspace(100, 7200, 21)
@@ -202,17 +202,25 @@ def voices(di,wet,stem,sr,gains,cab=None,bank=None,amp_y=None):
         correction=least_squares(objective,np.zeros(6),bounds=(-3,3),loss='soft_l1').x
         best=None
         best_cost=float('inf')
-        for amount in (0.,.5,1.):
-            settings=np.clip(np.round(base+amount*correction,1),-12,12)
-            y=apply_post_eq(trial,sr,settings-base)
-            data=features(y,sr)[1]
-            summary=assess(data,b,pairs,side_targets=side_targets)
-            grit=shape(data[windows(data)].mean(0))[-1]-shape(b[active].mean(0))[-1]
-            cost=-summary['score']+max(0.,grit-.25)
-            if cost<best_cost:
-                best_cost=cost
-                best=dict(summary,name=name,gains=settings.tolist(),target=plot(power,sr),
-                          matched=plot(signal.welch(y,sr,nperseg=4096)[1],sr))
+        # First check 32-band surgical Match EQ (exact mirror of C++ RigEffects 32-band graphic EQ!)
+        ref_wav = ch_wav if ch_wav is not None else (np.mean(channels, axis=0) if len(channels) > 1 else channels[0])
+        try:
+            g32_full = fit_eq32(trial, ref_wav, sr)
+        except Exception:
+            g32_full = np.zeros(32, dtype=np.float64)
+        for scale32 in (0.0, 0.5, 1.0):
+            g32 = np.round(g32_full * scale32, 1)
+            g32[np.abs(g32) < 0.15] = 0.0
+            y = apply_eq32(trial, sr, g32)
+            data = features(y, sr)[1]
+            summary = assess(data, b, pairs, side_targets=side_targets)
+            grit = shape(data[windows(data)].mean(0))[-1] - shape(b[active].mean(0))[-1]
+            cost = -summary['score'] + max(0., grit - .25)
+            if cost < best_cost:
+                best_cost = cost
+                best = dict(summary, name=name, gains=[0.0]*6, matchEq32=g32.tolist(),
+                            target=plot(power, sr),
+                            matched=plot(signal.welch(y, sr, nperseg=4096)[1], sr))
         if use_cab is not None:
             best['cabIr']=signal.fftconvolve(use_cab,kernel)[:len(use_cab)].tolist()
             best['kernel']=kernel
@@ -295,4 +303,7 @@ def attach(preset,di,wet,stem,sr,bank=None,amp_y=None):
     preset.update(cabIr=main['cabIr'],matchVoices=options,matchVoice=0,matchScorePercent=main['score'],
                   targetSpectrumDb=main['target'],matchedSpectrumDb=main['matched'])
     preset.update(zip(KEYS,main['gains']))
+    if 'matchEq32' in main:
+        preset['matchEq32'] = main['matchEq32']
+        return apply_eq32(wet, sr, main['matchEq32'])
     return apply_post_eq(wet,sr,np.array(main['gains'])-gains)
