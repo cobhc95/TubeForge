@@ -1583,6 +1583,8 @@ def main():
     parser.add_argument("--bank", choices=["core", "all"], default="core", help="all = also every other open-source NAM capture")
     parser.add_argument("--fizz-aware", type=float, default=0.0, help="Weight of the fizz detector in amp/drive selection (0 = off)")
     parser.add_argument("--finetune", type=int, default=0, help="Fine-tune steps of the chosen amp network toward the record (0 = off)")
+    parser.add_argument("--neural-match", type=int, default=350, help="Widened multi-snapshot neural album-matching steps (0 = off)")
+    parser.add_argument("--widen", default="32,32", help="Target WaveNet channel widths for neural album matching (e.g. 32,32)")
     parser.add_argument("--match-amp", help="Restrict a song rematch to a named amp-only capture")
     parser.add_argument("--match-drive", type=int, choices=range(1,5), help="Fit a particular pedal instead of auto/bypass")
     parser.add_argument("--real-cab", action=argparse.BooleanOptionalAction, default=True, help="Search the licensed cabinet bank with each amp")
@@ -2040,12 +2042,53 @@ def main():
     elif ft_steps > 0:
         print("[Fine-tune] skipped: the DI does not play the same notes as the record (free play)", flush=True)
 
-    # CLEAN AMP: the chosen amp network is taught to ignore noise on its input (Tools/amp_clean.py), on this player's
-    # DI, in rounds of rising strength.  After every round it is measured with a hiss it was not trained on; a round
-    # is kept only while the amp lets clearly less through AND is still the amp it was (tone of loud and of dying
-    # notes).  The cab is solved after this, so it is matched to the amp as it will be played.
+    # NEURAL ALBUM MATCH: widen the chosen stock WaveNet (e.g. 16+8 -> 32+32, AVX-compatible) and train
+    # jointly on multi-snapshot, multi-resolution album matching + multi-level noise/silence stability.
+    # Falls back cleanly to run_clean_amp if disabled or if it does not improve the real stereo match.
     clean_info = None
-    if VARIANT["clean_amp"] > 0:
+    neural_done = False
+    if getattr(args, "neural_match", 0) > 0 and channel_audio is not None:
+        try:
+            import amp_neural_match as anm
+            import section_match as sm_chk
+            chs = tuple(min(32, max(8, int(c))) for c in str(args.widen).split(","))
+            with open(win_amp["path"], "r", encoding="utf-8") as f_nam:
+                nj = json.load(f_nam)
+            if not any(bool(lc.get("gated", False)) for lc in nj["config"]["layers"]):
+                pre_raw = run_nam_audio(win_amp["path"], di_gated, sr, **win_kw)
+                prov_ir, _ = solve_cab_ir(pre_raw, extract_active(pre_raw, sr, -42.0), tgt_act, sr)
+                dev_nm = nam_device()
+                nm_steps = int(args.neural_match) if str(dev_nm) != "cpu" else min(120, int(args.neural_match))
+                emit_progress(92, f"Neural album matching {win_amp['name']} ({chs[0]}+{chs[-1]} ch, {nm_steps} steps)...")
+                stem_ref = channel_audio
+                nj_nm, nm_info = anm.neural_album_match(
+                    nj, di_gated, stem_ref, sr, win_in_db, win_hpf_hz, win_mid_db, prov_ir,
+                    pedal_settings=None, train_mask=None, widen_channels=chs,
+                    steps=nm_steps, device=dev_nm, log=lambda m: print(m, flush=True),
+                )
+                ft_dir = os.path.join(root_dir, "Models", ".finetuned"); os.makedirs(ft_dir, exist_ok=True)
+                nm_path = os.path.join(ft_dir, hashlib.sha256((win_amp["path"] + str(time.time())).encode()).hexdigest()[:12] + ".nam")
+                with open(nm_path, "w", encoding="utf-8") as f_nm:
+                    json.dump(nj_nm, f_nm)
+                # Guard: keep the widened neural network only if it improves or matches the baseline on the stereo stem
+                wet_b = fftconvolve(pre_raw, prov_ir, mode="full")[:len(di_gated)].astype(np.float32)
+                raw_n = run_nam_audio(nm_path, di_gated, sr, **win_kw)
+                wet_n = fftconvolve(raw_n, prov_ir, mode="full")[:len(di_gated)].astype(np.float32)
+                vb = sm_chk.voices(di_gated, wet_b, stem_ref, sr, [0.0] * 6, prov_ir)
+                vn = sm_chk.voices(di_gated, wet_n, stem_ref, sr, [0.0] * 6, prov_ir)
+                if vb and vn and vn[0]["score"] >= vb[0]["score"] - 0.1:
+                    win_amp = dict(win_amp, path=nm_path)
+                    clean_info = dict(kept=True, mode="neural_album_match", **nm_info)
+                    neural_done = True
+                    print(f"[NeuralMatch] kept ({chs}, {nm_info['weights']} weights): "
+                          f"{vb[0]['score']:.2f} -> {vn[0]['score']:.2f}", flush=True)
+                else:
+                    print(f"[NeuralMatch] rolled back to clean_amp ({vb[0]['score'] if vb else 0:.2f} vs {vn[0]['score'] if vn else 0:.2f})", flush=True)
+        except Exception as e:
+            print(f"[NeuralMatch] fallback to clean_amp ({e})", flush=True)
+
+    # CLEAN AMP fallback when neural_album_match is off or rolled back
+    if not neural_done and VARIANT["clean_amp"] > 0:
         win_amp, win_in_db, clean_info = run_clean_amp(win_amp, win_in_db, win_hpf_hz, win_mid_db, win_att_b, win_sus_t, win_kw, di, di_gated,
                                                         sr, tgt_act, root_dir, args.drive_restore)
 

@@ -68,3 +68,17 @@ class SectionMatchTest(unittest.TestCase):
         self.assertAlmostEqual(v_lr[0]["score"], v_rl[0]["score"], places=2)
         self.assertAlmostEqual(v_lr[1]["score"], v_rl[2]["score"], places=2)
         self.assertAlmostEqual(v_lr[2]["score"], v_rl[1]["score"], places=2)
+
+    def test_widen_nam_preserves_step0_output(self):
+        import json, torch
+        from pathlib import Path
+        from Tools import amp_neural_match as anm, tubforge_engine as te
+        nam_path = next((Path(__file__).resolve().parents[1] / "Captures" / "Amps").glob("*.nam"))
+        nam_orig = json.loads(nam_path.read_text(encoding="utf-8"))
+        wide = anm.widen_nam(nam_orig, new_channels=(32, 32), seed=0)
+        self.assertEqual([lc["channels"] for lc in wide["config"]["layers"]], [32, 32])
+        self.assertGreater(len(wide["weights"]), len(nam_orig["weights"]) * 3)
+        x = torch.from_numpy(self.x[:4096].reshape(1, 1, -1))
+        y0 = te.OfficialNamWaveNet(nam_orig).float()(x).detach().numpy()
+        y1 = te.OfficialNamWaveNet(wide).float()(x).detach().numpy()
+        np.testing.assert_allclose(y0, y1, atol=1e-5)
