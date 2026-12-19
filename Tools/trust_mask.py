@@ -118,12 +118,25 @@ class TrustedTarget:
         self.lag0 = 0; self.same_notes_share = 0.0; self.al = None
         if di is not None and len(di) >= 4 * sr:
             ref = reference_render(np.asarray(di, dtype=np.float64)[:n], sr)
-            # No envelope pre-shift: on a 45 s riff the envelope correlation locks onto the wrong repeat (it gave
-            # -186 ms on a take whose true offset is ~0).  The pitch-content search covers +-200 ms by itself.
-            self.lag0 = 0
-            lag, fsim, act = align(ref, tgt[:len(ref)], sr, max_ms=200)
+            # Full-clip coarse-to-fine chroma alignment: checks 0 s plus top pitch-chroma peaks across
+            # the whole clip, then runs +-300 ms fine local alignment around the highest-coverage offset.
+            coarse = 0
+            try:
+                from amp_neural_match import find_coarse_offset
+                coarse = int(find_coarse_offset(ref, tgt[:len(ref)], sr))
+            except Exception:
+                coarse = 0
+            self.lag0 = coarse
+            tgt_sh = np.zeros(len(ref), dtype=np.float64)
+            if coarse >= 0:
+                if coarse < len(ref):
+                    tgt_sh[:len(ref) - coarse] = tgt[coarse:len(ref)]
+            else:
+                if -coarse < len(ref):
+                    tgt_sh[-coarse:len(ref)] = tgt[:len(ref) + coarse]
+            lag, fsim, act = align(ref, tgt_sh, sr, max_ms=300)
             w = np.clip((fsim - 0.2) / 0.2, 0, 1) * act
-            self.al = (lag, w)
+            self.al = (lag + coarse, w)
             self.same_notes_share = float(np.mean(w > 0.5))
         self.f, self.Pt = stft_pow(tgt, sr)
         _, Pm = stft_pow(mix, sr)

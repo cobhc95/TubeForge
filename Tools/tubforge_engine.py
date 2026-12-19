@@ -447,11 +447,26 @@ def separate_guitar_bs_roformer(song_path: str, song_audio: np.ndarray, sr: int,
         data, sr_o = sf.read(cache_wav, dtype="float32")
         return data, int(sr_o), cache_wav
 
-    # Runtime 3 ships no separator weights. Only use a complete local model.
+    # Principle 7: Automatically use BS-Roformer-SW whenever present or downloadable (MIT-licensed via
+    # audio-separator with verified checksums); fall back seamlessly to local stereo estimator when offline.
     model_dir = os.environ.get("TUBEFORGE_SEPARATOR_DIR") or os.path.join(
         os.path.dirname(os.path.abspath(cache_dir)), "separator")
-    if not all(os.path.isfile(os.path.join(model_dir, file)) for file in
-               ("BS-Roformer-SW.ckpt", "BS-Roformer-SW.yaml", "download_checks.json")):
+    os.makedirs(model_dir, exist_ok=True)
+    have_roformer = all(os.path.isfile(os.path.join(model_dir, file)) for file in
+                        ("BS-Roformer-SW.ckpt", "BS-Roformer-SW.yaml", "download_checks.json"))
+    offline_blocked = (os.environ.get("TUBEFORGE_OFFLINE", "").strip() == "1"
+                       or os.environ.get("HTTP_PROXY", "").startswith("http://127.0.0.1:9"))
+    if not have_roformer and not offline_blocked:
+        try:
+            emit_progress(10, "Downloading studio guitar separator (BS-Roformer-SW, one-time)...")
+            from audio_separator.separator import Separator
+            sep_dl = Separator(output_dir=cache_dir, output_format="WAV", use_autocast=False, model_file_dir=model_dir)
+            sep_dl.load_model(model_filename="BS-Roformer-SW.ckpt")
+            have_roformer = os.path.isfile(os.path.join(model_dir, "BS-Roformer-SW.ckpt"))
+        except Exception as e:
+            print(f"[Separator] BS-Roformer-SW unavailable offline ({e}); using local stereo estimator", flush=True)
+            have_roformer = False
+    if not have_roformer:
         emit_progress(12, "Estimating guitar from stereo position and sustained notes...")
         cache_wav = explicit_cache or os.path.join(cache_dir, f"stereo_v2_guitar_{h}.wav")
         if os.path.isfile(cache_wav):
@@ -1588,7 +1603,7 @@ def main():
     parser.add_argument("--fizz-aware", type=float, default=0.0, help="Weight of the fizz detector in amp/drive selection (0 = off)")
     parser.add_argument("--finetune", type=int, default=0, help="Fine-tune steps of the chosen amp network toward the record (0 = off)")
     parser.add_argument("--neural-match", type=int, default=450, help="Widened multi-snapshot neural album-matching steps (0 = off)")
-    parser.add_argument("--widen", default="48,48", help="Target WaveNet channel widths for neural album matching (e.g. 48,48 or 64,32)")
+    parser.add_argument("--widen", default="32,32", help="Target WaveNet channel widths for neural album matching (e.g. 32,32 or 48,48)")
     parser.add_argument("--match-amp", help="Restrict a song rematch to a named amp-only capture")
     parser.add_argument("--match-drive", type=int, choices=range(1,5), help="Fit a particular pedal instead of auto/bypass")
     parser.add_argument("--real-cab", action=argparse.BooleanOptionalAction, default=True, help="Search the licensed cabinet bank with each amp")
@@ -2069,9 +2084,10 @@ def main():
                 stem_ref = channel_audio
                 s1_steps = max(80, int(nm_steps * 0.6))
                 s2_steps = max(60, nm_steps - s1_steps)
+                # Use single clean physical cabinet IR with bounded finish EQ (no leaky multi-IR softmax blend)
                 nj_s1, nm_info1 = anm.neural_album_match(
                     nj, di_gated, stem_ref, sr, win_in_db, win_hpf_hz, win_mid_db, prov_ir,
-                    pedal_settings=None, train_mask=None, widen_channels=chs,
+                    cab_basis=None, pedal_settings=None, train_mask=None, widen_channels=chs,
                     steps=s1_steps, device=dev_nm, log=lambda m: print(m, flush=True),
                 )
                 ft_dir = os.path.join(root_dir, "Models", ".finetuned"); os.makedirs(ft_dir, exist_ok=True)
@@ -2400,7 +2416,26 @@ def main():
 
     from section_match import attach
     emit_progress(98, "Checking sections, note attacks and stereo guitar tones...")
-    wet_polished = attach(preset, raw_performance, wet_polished, channel_audio, sr)
+    wet_polished = attach(preset, raw_performance, wet_polished, channel_audio, sr,
+                          bank=CAB_BANK if 'CAB_BANK' in locals() else None,
+                          amp_y=win_raw if 'win_raw' in locals() else None)
+    # v0.2.5 Stereo Dual-Rig: independently screen & neurally train Left and Right guitar voices
+    if neural_done and channel_audio is not None and np.asarray(channel_audio).ndim == 2 and np.asarray(channel_audio).shape[1] >= 2:
+        try:
+            import amp_neural_match as anm
+            emit_progress(99, "Training independent Left & Right neural amps for Stereo & side voices...")
+            anm.train_stereo_side_voices(
+                preset, raw_performance, channel_audio,
+                mix_audio if is_full_mix else None, sr,
+                os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                cab_bank=RIG_BANK if RIG_BANK is not None else None,
+                widen_channels=(48, 48),
+                same_amp_steps=160,
+                diff_amp_steps=320,
+                log=lambda m: print(m, flush=True),
+            )
+        except Exception as e:
+            print(f"[Stereo Side Voices] skipped ({e})", flush=True)
     match_score = preset["matchScorePercent"]
     os.makedirs(os.path.dirname(os.path.abspath(args.preset)), exist_ok=True)
     with open(args.preset, "w", encoding="utf-8") as f_out:

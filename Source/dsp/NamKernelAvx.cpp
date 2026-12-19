@@ -23,6 +23,7 @@ struct VecAvx
     static inline V add(V a, V b) noexcept { return _mm256_add_ps(a, b); }
     static inline V sub(V a, V b) noexcept { return _mm256_sub_ps(a, b); }
     static inline V mul(V a, V b) noexcept { return _mm256_mul_ps(a, b); }
+    static inline V fmadd(V a, V b, V c) noexcept { return _mm256_add_ps(_mm256_mul_ps(a, b), c); }
     static inline V div(V a, V b) noexcept { return _mm256_div_ps(a, b); }
     static inline V min(V a, V b) noexcept { return _mm256_min_ps(a, b); }
     static inline V and_(V a, V b) noexcept { return _mm256_and_ps(a, b); }

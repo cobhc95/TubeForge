@@ -99,6 +99,7 @@ public:
         split_ = splitFor(sampleRate);
         for (auto& p : pairs_) p.prepare(sampleRate, maxBlock_);
         delayed_.assign(static_cast<size_t>(maxBlock_), 0.0f);
+        monoScratch_.assign(static_cast<size_t>(maxBlock_), 0.0f);
         ring_.assign(static_cast<size_t>(split_ + maxBlock_), 0.0f);
         ringPos_ = 0;
         cur_ = 0; pending_ = false; fadePos_ = -1; settle_ = 0;
@@ -115,6 +116,14 @@ public:
     // audio thread. mono: the rig; outR may be null (mono output: the reverb's two channels are averaged)
     void process(const float* mono, float* outL, float* outR, int n) noexcept
     {
+        processStereo(mono, mono, outL, outR, n);
+    }
+
+    // audio thread. Discrete stereo rig input (inL, inR) -> stereo output (outL, outR).
+    // Dry paths stay completely separate L/R; the room tail is fed by 0.5*(inL + inR).
+    void processStereo(const float* inL, const float* inR, float* outL, float* outR, int n) noexcept
+    {
+        if (inR == nullptr) inR = inL;
         const bool on = refs_.on();
         const float mix = juce::jlimit(0.0f, 1.0f, refs_.mix());
         // the balance: the dry signal stays at full level up to 50 %, the reverb comes up to full level by 50 %
@@ -124,8 +133,8 @@ public:
         dryGain_.setTargetValue(dryT);
         if (!on && !active_ && !wetGain_.isSmoothing() && !dryGain_.isSmoothing())
         {
-            if (outL != mono) std::copy(mono, mono + n, outL);
-            if (outR != nullptr) std::copy(mono, mono + n, outR);
+            if (outL != nullptr && outL != inL) std::copy(inL, inL + n, outL);
+            if (outR != nullptr && outR != inR) std::copy(inR, inR + n, outR);
             return;
         }
         if (!active_) { for (auto& p : pairs_) p.reset(); std::fill(ring_.begin(), ring_.end(), 0.0f); settle_ = 0; active_ = true; }
@@ -137,16 +146,18 @@ public:
             // the late part hears the same signal split_ samples later (a ring buffer)
             for (int i = 0; i < m; ++i)
             {
-                ring_[static_cast<size_t>(ringPos_)] = mono[pos + i];
+                const float monoIn = 0.5f * (inL[pos + i] + inR[pos + i]);
+                monoScratch_[static_cast<size_t>(i)] = monoIn;
+                ring_[static_cast<size_t>(ringPos_)] = monoIn;
                 int r = ringPos_ - split_; if (r < 0) r += ringLen;
                 delayed_[static_cast<size_t>(i)] = ring_[static_cast<size_t>(r)];
                 if (++ringPos_ == ringLen) ringPos_ = 0;
             }
             auto& a = pairs_[static_cast<size_t>(cur_)];
             auto& b = pairs_[static_cast<size_t>(1 - cur_)];
-            a.run(mono + pos, delayed_.data(), m);
+            a.run(monoScratch_.data(), delayed_.data(), m);
             const bool second = pending_ || fadePos_ >= 0;
-            if (second) b.run(mono + pos, delayed_.data(), m);
+            if (second) b.run(monoScratch_.data(), delayed_.data(), m);
             const float* al = a.out.getReadPointer(0); const float* ar = a.out.getReadPointer(1);
             const float* bl = b.out.getReadPointer(0); const float* br = b.out.getReadPointer(1);
             for (int i = 0; i < m; ++i)
@@ -158,10 +169,10 @@ public:
                     wl += g * (bl[i] - wl); wr += g * (br[i] - wr);
                     ++fadePos_;
                 }
-                const float d = mono[pos + i] * dryGain_.getNextValue();
+                const float dry = dryGain_.getNextValue();
                 const float w = wetGain_.getNextValue();
-                if (outR != nullptr) { outL[pos + i] = d + w * wl; outR[pos + i] = d + w * wr; }
-                else outL[pos + i] = d + w * 0.5f * (wl + wr);
+                if (outR != nullptr) { outL[pos + i] = inL[pos + i] * dry + w * wl; outR[pos + i] = inR[pos + i] * dry + w * wr; }
+                else outL[pos + i] = monoScratch_[static_cast<size_t>(i)] * dry + w * 0.5f * (wl + wr);
             }
             if (fadePos_ >= fadeLen_) { cur_ = 1 - cur_; fadePos_ = -1; }    // the new room took over
             // both halves of the new room are installed: let JUCE's own crossfade end, then switch to it as one
@@ -299,7 +310,7 @@ private:
     std::array<Pair, 2> pairs_ { Pair { loadQueue_ }, Pair { loadQueue_ } };   // the live room and the next one
     Slot slot_;
     std::atomic<bool> slotFull_ { false };
-    std::vector<float> ring_, delayed_;
+    std::vector<float> ring_, delayed_, monoScratch_;
     int ringPos_ = 0, split_ = 8192;
     int cur_ = 0, fadePos_ = -1, fadeLen_ = 2400, settle_ = 0, settleLen_ = 3840;
     bool pending_ = false;

@@ -82,3 +82,16 @@ class SectionMatchTest(unittest.TestCase):
         y0 = te.OfficialNamWaveNet(nam_orig).float()(x).detach().numpy()
         y1 = te.OfficialNamWaveNet(wide).float()(x).detach().numpy()
         np.testing.assert_allclose(y0, y1, atol=1e-5)
+
+    def test_coarse_offset_finds_multisecond_shift(self):
+        from Tools import amp_neural_match as anm
+        sr = 22050
+        t = np.arange(sr * 8) / sr
+        # Multi-note riff with distinct pitch progression so coarse chroma locks unambiguously
+        freqs = np.where(t < 2, 110.0, np.where(t < 4, 146.83, np.where(t < 6, 164.81, 130.81)))
+        sig = (0.3 * np.sin(2 * np.pi * np.cumsum(freqs) / sr) +
+               0.15 * np.sin(4 * np.pi * np.cumsum(freqs) / sr)).astype("float32")
+        shift = int(2.2 * sr)
+        shifted = np.concatenate([np.zeros(shift, dtype="float32"), sig[:-shift]])
+        found = anm.find_coarse_offset(sig, shifted, sr)
+        self.assertLess(abs(found - shift), int(0.15 * sr))

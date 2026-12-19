@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(TubForgeUnified VERSION 0.2.2 LANGUAGES C CXX)
+project(TubForgeUnified VERSION 0.2.5 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -65,6 +65,7 @@ target_sources(TubForge
     PRIVATE
         Source/PluginProcessor.cpp
         Source/dsp/NamKernelAvx.cpp
+        Source/dsp/NamKernelAvx2.cpp
         Source/PluginEditor.cpp
         Source/gate/SmartGatePanel.cpp
         Source/tuner/TunerStrip.cpp
@@ -119,14 +120,17 @@ endif()
 # run-time check (OfficialNamEngine.h).  No whole-program optimisation for it, so its code stays in its own file.
 if (MSVC)
     set_source_files_properties(Source/dsp/NamKernelAvx.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX;/GL-")
+    set_source_files_properties(Source/dsp/NamKernelAvx2.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX2;/GL-")
 else()
     set_source_files_properties(Source/dsp/NamKernelAvx.cpp PROPERTIES COMPILE_OPTIONS "-mavx")
+    set_source_files_properties(Source/dsp/NamKernelAvx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma")
 endif()
 
 # Offline bench of the REAL plugin processor (CPU use + output for null tests against the engine)
 juce_add_console_app(TubForgeBench PRODUCT_NAME "TubForgeBench")
 target_sources(TubForgeBench PRIVATE Tools/BenchMain.cpp Tools/UiTest.cpp Tools/AmpTest.cpp Tools/GateTest.cpp Tools/GateBenchEntry.cpp Tools/ReverbTest.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp
     Source/dsp/NamKernelAvx.cpp
+    Source/dsp/NamKernelAvx2.cpp
     Source/gate/SmartGatePanel.cpp Source/tuner/TunerStrip.cpp Source/CapturesPanel.cpp
     Source/reverb/RoomIR.cpp Source/reverb/ReverbPanel.cpp)
 target_include_directories(TubForgeBench PRIVATE Source)

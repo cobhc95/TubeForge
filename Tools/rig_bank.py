@@ -98,9 +98,13 @@ def finish_eq(ir, rendered, reference, sr):
     _, t = welch(reference, fs=sr, nperseg=n, nfft=4096)
     delta = 10*np.log10((t+1e-12)/(p+1e-12))
     delta -= delta[(f>=80)&(f<=4500)].mean()
-    eq = np.clip(np.convolve(delta,[.25,.5,.25],'same'),-9,4)
-    eq *= np.interp(f,[0,50,90,7500,8500],[0,0,1,1,0])
+    sm_d = np.convolve(delta,[.25,.5,.25],'same')
+    eq = np.clip(sm_d,-9,4) * np.interp(f,[0,50,90,7500,8500],[0,0,1,1,0])
     eq[f>4500] = np.minimum(0,eq[f>4500])
+    # Ultrasonic speaker roll-off guard (>7.5 kHz): cut-only tracking so no cab leaks raw >8 kHz buzzsaw
+    hf_w = np.interp(f,[7200,8500,16000],[0,1,1])
+    hf_cut = np.clip(np.minimum(0.0, sm_d + 1.5), -24.0, 0.0) * hf_w
+    eq = np.minimum(eq, hf_cut) if np.any(hf_cut < 0) else eq
     cep = np.fft.irfft(eq*np.log(10)/20)
     cep[1:2048] *= 2
     cep[2049:] = 0
@@ -174,20 +178,32 @@ class CabinetBank:
             raise ValueError("No cabinet responses available. Import a WAV in Cabinet and include it in matching.")
         mag = abs(np.fft.rfft(self.ir,4096))**2
         self.response = np.stack([10*np.log10(mag[:,b].mean(axis=1)+1e-12) for b in self.bins],axis=1)
+        self.mid_bins = np.where((self.freq>=200)&(self.freq<=1000))[0]
+        self.hf_bins = np.where((self.freq>=8000)&(self.freq<=min(15000,0.45*sr)))[0]
+        self.hf_resp = (10*np.log10(mag[:,self.hf_bins].mean(axis=1)+1e-12)
+                        - 10*np.log10(mag[:,self.mid_bins].mean(axis=1)+1e-12))
         self.ref = None
 
     def spectrum(self,x):
         _,psd = welch(x,fs=self.sr,nperseg=min(4096,len(x)),nfft=4096)
         return np.array([10*np.log10(psd[b].mean()+1e-14) for b in self.bins])
 
+    def _hf_ratio(self,x):
+        _,psd = welch(x,fs=self.sr,nperseg=min(4096,len(x)),nfft=4096)
+        return float(10*np.log10(psd[self.hf_bins].mean()+1e-14) - 10*np.log10(psd[self.mid_bins].mean()+1e-14))
+
     def choose(self,x,target,final=False,index=None):
         if target is not self.ref:
             self.target = self.spectrum(target)
+            self.target_hf = self._hf_ratio(target)
             self.ref = target
         delta = self.target-self.spectrum(x)-self.response
         delta -= delta.mean(axis=1,keepdims=True)
         loss = np.sqrt(np.mean(delta**2,axis=1))
-        i = int(loss.argmin()) if index is None else index
+        # Penalize cabs that leak excessive raw >8 kHz buzzsaw above the target's speaker roll-off
+        hf_excess = np.maximum(0.0, (self._hf_ratio(x) + self.hf_resp) - self.target_hf - 4.0)
+        select_loss = loss + 0.35 * hf_excess
+        i = int(select_loss.argmin()) if index is None else index
         self.selected = self.items[i]
         self.base = self.ir[i]
         if not final:

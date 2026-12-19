@@ -40,6 +40,9 @@ struct RigEffects
     static constexpr const char* ids[] = { "rigDrive", "pedalGain", "pedalTone", "pedalLevel",
         "cabLow", "cabHigh", "cabLevel", "eqOn", "eq100", "eq250", "eq800", "eq2k", "eq5k", "eq8k",
         "limInput", "limCeiling", "limRelease", "limBefore" };
+    static constexpr const char* idsR[] = { "r_rigDrive", "r_pedalGain", "r_pedalTone", "r_pedalLevel",
+        "r_cabLow", "r_cabHigh", "r_cabLevel", "r_eqOn", "r_eq100", "r_eq250", "r_eq800", "r_eq2k", "r_eq5k", "r_eq8k",
+        "limInput", "limCeiling", "limRelease", "limBefore" };
     void update(double sr, bool enabled)
     {
         auto v = [this](int i){ return refs[size_t(i)]->load(); };

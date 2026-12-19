@@ -393,7 +393,7 @@ public:
 
     // bench: SSE registers for the amp model and the cabinet even on a processor with AVX (the two must give the
     // same samples)
-    void setAvx(bool on) noexcept { officialNam_.setAvx(on); cabAvx_ = on && OfficialNamEngine::cpuHasAvx(); }
+    void setAvx(bool on) noexcept { officialNam_.setAvx(on); cabAvx_ = on && OfficialNamEngine::cpuHasAvx(); cabAvx2_ = on && OfficialNamEngine::cpuHasAvx2Fma(); }
     bool usesAvx() const noexcept { return cabAvx_; }
 
     // Samples by which the output lags the input (non-zero only when the amp model has to be run at another rate)
@@ -577,7 +577,11 @@ public:
             const float* win = &firBuf_[firIdx_ + 1];
             const float* rev = cabRun_.data();
             float acc;
-            if (cabAvx_)
+            if (cabAvx2_)
+            {
+                acc = namkernel::cabDotAvx2(rev, win, cabLen);
+            }
+            else if (cabAvx_)
             {
                 acc = namkernel::cabDotAvx(rev, win, cabLen);
             }
@@ -939,6 +943,7 @@ private:
     long long namOutCount_ = 0, namInCount_ = 0, dryCount_ = 0;
 
     bool cabAvx_ = OfficialNamEngine::cpuHasAvx();
+    bool cabAvx2_ = OfficialNamEngine::cpuHasAvx2Fma();
 
     DiKeyedGate gate_;
 

@@ -44,7 +44,25 @@ def differences(a,b):
 
 
 def notes(di, target, sr, times):
-    lag, similarity, active = align(reference_render(di,sr),target,sr,max_ms=200)
+    ref = reference_render(di, sr)
+    coarse = 0
+    try:
+        if __package__:
+            from .amp_neural_match import find_coarse_offset
+        else:
+            from amp_neural_match import find_coarse_offset
+        coarse = find_coarse_offset(ref, target, sr)
+    except Exception:
+        coarse = 0
+    n = min(len(ref), len(target))
+    tgt_sh = np.zeros(n, dtype=np.float32)
+    if coarse >= 0:
+        if coarse < n:
+            tgt_sh[:n - coarse] = target[coarse:n]
+    else:
+        if -coarse < n:
+            tgt_sh[-coarse:n] = target[:n + coarse]
+    lag, similarity, active = align(ref[:n], tgt_sh, sr, max_ms=300)
     if np.mean(active & (similarity>.30)) < .10:
         return []
     _, x = features(di,sr)
@@ -52,9 +70,10 @@ def notes(di, target, sr, times):
     attacks = np.maximum(0,np.diff(db(x[:,:-1]),axis=0)).mean(1)
     peaks = signal.find_peaks(attacks, distance=5, prominence=1.)[0]+1
     pairs = []
+    hop = sr // 40
     for i in peaks:
         k = min(len(lag)-1,round(times[i]*sr/GRID))
-        j = i + round(lag[k]/(sr//40))
+        j = i + round((lag[k] + coarse)/hop)
         if (active[k] and similarity[k]>.30 and energy[i]>energy.max()-28
                 and 0<=j<len(times)-4 and i<len(times)-4):
             pairs.append((int(i),int(j)))
@@ -122,8 +141,8 @@ def correction_filter(y, power, sr, excess):
     return np.fft.irfft(np.exp(np.fft.rfft(cep)))[:1024]
 
 
-def voices(di,wet,stem,sr,gains,cab=None):
-    """Fit independent voicings on the actual selected rig, retaining raw IR and NAM."""
+def voices(di,wet,stem,sr,gains,cab=None,bank=None,amp_y=None):
+    """Fit independent voicings on the actual selected rig, optionally selecting per-side physical IRs."""
     n=min(len(di),len(wet),len(stem))
     if n<max(sr,8192):
         return []
@@ -139,24 +158,42 @@ def voices(di,wet,stem,sr,gains,cab=None):
     refs=[features(x,sr)[1] for x in channels]
     plots=[signal.welch(x,sr,nperseg=4096)[1] for x in channels]
     links=[notes(di,x,sr,times) for x in channels]
-    targets=[('Average',np.mean(refs,axis=0),np.mean(plots,axis=0),[],list(zip(refs,links)))]
+    targets=[('Average',np.mean(refs,axis=0),np.mean(plots,axis=0),[],list(zip(refs,links)),None)]
     if len(refs)==2:
         diff=shape(refs[0].mean(0))[:-1]-shape(refs[1].mean(0))[:-1]
         if np.mean(abs(diff))>.15 or np.max(abs(diff))>.6:
-            targets.extend((name,r,pl,lk,None) for name,r,pl,lk in zip(('Left','Right'),refs,plots,links))
+            targets.extend((name,r,pl,lk,None,ch_w) for name,r,pl,lk,ch_w in zip(('Left','Right'),refs,plots,links,channels))
     results=[]
     base=np.array(gains,dtype=float)
     mat=eq_basis(F,sr)
     mat-=mat[:17].mean(0)
-    for name,b,power,pairs,side_targets in targets:
+    for name,b,power,pairs,side_targets,ch_wav in targets:
         active=windows(b)
         if not active.any():
             continue
+        # Principle 6: for Left/Right voices, optionally audition the 60-cab bank independently
+        # and use a side-specific physical IR when it clearly improves that channel's fit.
+        use_wet, use_cab, side_cab_name = wet, cab, None
+        if bank is not None and amp_y is not None and ch_wav is not None and cab is not None:
+            try:
+                side_ir, _ = bank.choose(amp_y[:n], ch_wav, final=True)
+                cand_wet = signal.fftconvolve(amp_y[:n], side_ir)[:n].astype('float32')
+                # Level-match cand_wet to wet so outputGain stays consistent when switching voices
+                g_lv = float(np.sqrt((np.mean(wet**2)+1e-12)/(np.mean(cand_wet**2)+1e-12)))
+                side_ir = (side_ir * g_lv).astype('float32')
+                cand_wet = (cand_wet * g_lv).astype('float32')
+                s_shared = assess(features(wet,sr)[1], b, pairs)['score']
+                s_side = assess(features(cand_wet,sr)[1], b, pairs)['score']
+                if s_side > s_shared + 0.25:
+                    use_wet, use_cab, side_cab_name = cand_wet, side_ir.tolist(), bank.selected['name']
+            except Exception:
+                pass
+        a_use = features(use_wet, sr)[1] if use_wet is not wet else a
         # Regularise the side fit toward the common amp. Different performances
         # must not produce extreme EQ just to match the pitches being played.
-        excess=shape(a[windows(a)].mean(0))[-1]-shape(b[active].mean(0))[-1]
-        kernel=correction_filter(wet,power,sr,excess) if cab is not None else np.ones(1)
-        trial=signal.fftconvolve(wet,kernel)[:n].astype('float32')
+        excess=shape(a_use[windows(a_use)].mean(0))[-1]-shape(b[active].mean(0))[-1]
+        kernel=correction_filter(use_wet,power,sr,excess) if use_cab is not None else np.ones(1)
+        trial=signal.fftconvolve(use_wet,kernel)[:n].astype('float32')
         trial_data=features(trial,sr)[1]
         delta=shape(trial_data[windows(trial_data)].mean(0))-shape(b[active].mean(0))
         def objective(g):
@@ -176,22 +213,84 @@ def voices(di,wet,stem,sr,gains,cab=None):
                 best_cost=cost
                 best=dict(summary,name=name,gains=settings.tolist(),target=plot(power,sr),
                           matched=plot(signal.welch(y,sr,nperseg=4096)[1],sr))
-        if cab is not None:
-            best['cabIr']=signal.fftconvolve(cab,kernel)[:len(cab)].tolist()
+        if use_cab is not None:
+            best['cabIr']=signal.fftconvolve(use_cab,kernel)[:len(use_cab)].tolist()
             best['kernel']=kernel
+            if side_cab_name:
+                best['cabName']=side_cab_name
         results.append(best)
     return results
 
 
-def attach(preset,di,wet,stem,sr):
+def phase_align_ir(ir, target_peak, ref_sign=None):
+    """Shift a cabinet IR by integer samples (up to +/-160) so its main peak aligns with target_peak
+    and optionally matches ref_sign (+1/-1). Prevents comb-filtering when Stereo L+R are played together."""
+    arr = np.asarray(ir, dtype=np.float32).copy()
+    n = len(arr)
+    if n < 16 or target_peak is None:
+        return arr
+    pk = int(np.argmax(np.abs(arr[:min(n, 512)])))
+    if ref_sign is not None and arr[pk] * ref_sign < 0:
+        arr = -arr
+    shift = int(target_peak) - pk
+    if shift == 0 or abs(shift) > 160:
+        return arr
+    out = np.zeros_like(arr)
+    if shift > 0:
+        out[shift:] = arr[:-shift]
+    else:
+        out[:n + shift] = arr[-shift:]
+    return out
+
+
+def align_ir_to_reference_waveform(side_ir, ref_wet, side_wet, max_shift=160):
+    """Align side_ir in integer samples & polarity so side_wet matches ref_wet at 0-sample lag
+    and positive correlation (eliminates Haas delay / phase cancellation between different L & R amps)."""
+    arr = np.asarray(side_ir, dtype=np.float32).copy()
+    n = min(len(ref_wet), len(side_wet))
+    if n < 4096:
+        return arr
+    a = np.asarray(ref_wet[:n], dtype=np.float64)
+    b = np.asarray(side_wet[:n], dtype=np.float64)
+    # Use a 6-second active slice for instant FFT cross-correlation
+    s0 = min(max(0, n // 4), max(0, n - 262144))
+    s1 = min(n, s0 + 262144)
+    a, b = a[s0:s1], b[s0:s1]
+    c = signal.correlate(a, b, mode='full', method='fft')
+    mid = len(a) - 1
+    w = min(max_shift, mid)
+    win = c[mid - w:mid + w + 1]
+    idx = int(np.argmax(np.abs(win)))
+    lag = idx - w  # positive lag means b needs to be delayed by +lag samples to match a
+    sign = 1.0 if win[idx] >= 0 else -1.0
+    arr *= sign
+    if lag == 0:
+        return arr
+    out = np.zeros_like(arr)
+    if lag > 0 and lag < len(arr):
+        out[lag:] = arr[:-lag]
+    elif lag < 0 and -lag < len(arr):
+        out[:len(arr) + lag] = arr[-lag:]
+    else:
+        return arr
+    return out
+
+
+def attach(preset,di,wet,stem,sr,bank=None,amp_y=None):
     gains=[preset.get(k,0.) for k in KEYS]
-    options=voices(di,wet,stem,sr,gains,preset['cabIr'])
+    options=voices(di,wet,stem,sr,gains,preset['cabIr'],bank=bank,amp_y=amp_y)
     if not options:
         return wet
     main=options[0]
     kernel=main['kernel']
-    for item in options:
+    avg_ir=np.asarray(main['cabIr'],dtype=np.float32)
+    avg_pk=int(np.argmax(np.abs(avg_ir[:min(len(avg_ir),512)])))
+    for idx, item in enumerate(options):
         del item['kernel']
+        if idx > 0 and 'cabIr' in item:
+            item['cabIr'] = phase_align_ir(item['cabIr'], avg_pk).tolist()
+        if 'cabName' in item and 'cabModelName' not in item:
+            item['cabModelName'] = item['cabName']
     wet=signal.fftconvolve(wet,kernel)[:len(wet)].astype('float32')
     preset.update(cabIr=main['cabIr'],matchVoices=options,matchVoice=0,matchScorePercent=main['score'],
                   targetSpectrumDb=main['target'],matchedSpectrumDb=main['matched'])

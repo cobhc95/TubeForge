@@ -50,9 +50,10 @@ private:
     float listenGainNow_ = 1.0f;
     // Limiter (the "limiter" switch): the last stage of the rig, no look-ahead so no delay.  limGain_ is the audio thread's gain.
     std::atomic<float> *ampOn_{}, *limOn_{}, *driveOn_{};
+    std::atomic<float> *ampOnR_{}, *driveOnR_{}, *stereoMode_{};
     std::atomic<float>* limiterRef_ = nullptr;
-    tubforge::RigEffects rig_;
-    bool lastEq_ = true;
+    tubforge::RigEffects rig_, rigR_;
+    bool lastEq_ = true, lastEqR_ = true;
     std::atomic<float> reduction_ {0};
 public:
 
@@ -120,12 +121,15 @@ public:
     juce::String getDiLabel() const;
     juce::String getTargetLabel() const;
 
-    tubforge::AmpCaptureProfile getActiveProfileCopy() const;
+    tubforge::AmpCaptureProfile getActiveProfileCopy(int channel = 0) const;
 
     // Save / load .tubforge capture file or custom .wav Cabinet IR
     bool saveProfileToFile(const juce::File& file) const;
     bool loadProfileFromFile(const juce::File& file);
-    bool loadCustomCabIrFile(const juce::File& file);
+    bool loadCustomCabIrFile(const juce::File& file, int channel = 0);
+
+    bool isStereoMode() const noexcept { return stereoMode_ != nullptr && stereoMode_->load() > 0.5f; }
+    void setStereoMode(bool enabled);
 
     // Presets: every matched song is a .tubforge file in Documents/TubeForge - Unified/Presets
     static juce::File libraryRoot();
@@ -148,8 +152,8 @@ public:
     // Unmatched amps: any amp of the list played as it is, with no song to match.  It gets a default cabinet and a level
     // set from a test signal at once; "train" runs the capture engine's noise training on the DI that is loaded and saves
     // the result as a preset ("<amp> (trained)").  Both are for the amp list on the Captures tab.
-    void playAmpUnmatched(const juce::File& nam, const juce::String& displayName);       // background; status shows the result
-    void startTrainAmp(const juce::File& nam, const juce::String& displayName);
+    void playAmpUnmatched(const juce::File& nam, const juce::String& displayName, int channel = 0);       // background; status shows the result
+    void startTrainAmp(const juce::File& nam, const juce::String& displayName, int channel = 0);
     float gainReduction() const { return reduction_.load(); }
     static std::vector<CaptureEntry> listCabinets();
     static std::array<float, tubforge::kCabIrLength> makeDefaultCabIr(double sr);
@@ -194,7 +198,7 @@ public:
     // Smart Gate (Gate tab): on the DI, before the amp.  Off by default = the v1.2 signal path.
     tubforge::SmartGate& getSmartGate() noexcept { return smartGate_; }
     float getPresetGateRange() const noexcept { return presetGateRange_.load(); }
-    tubforge::TubeAmpEngine& getAmpEngine() noexcept { return ampEngine_; }       // bench only
+    tubforge::TubeAmpEngine& getAmpEngine(int channel = 0) noexcept { return channel == 1 ? ampEngineR_ : ampEngine_; }       // bench only
 
     // Tuner: copies the newest n samples of the DI (before the gate) into dst; returns n, or 0 if not enough yet
     int readTunerInput(float* dst, int n) const noexcept;
@@ -202,7 +206,7 @@ public:
     std::atomic<float>* mainInput_=nullptr;
     std::atomic<float>* mainOutput_=nullptr;
     juce::SmoothedValue<float> inTrim_,outTrim_;
-    std::atomic<bool> voiceCabDirty_{false};
+    std::atomic<bool> voiceCabDirty_{false}, voiceCabDirtyR_{false};
     tubforge::InputMatch inputMatch;
     void parameterChanged(const juce::String&,float) override { inputMatch.edited(); }
     void storeInputMatch(juce::XmlElement&) const;
@@ -215,7 +219,7 @@ public:
 
 private:
     tubforge::reverb::RoomReverb reverb_ { apvts };
-    std::vector<float> rvRig_, rvGain_, rvSongL_, rvSongR_;      // preview path scratch (prepareToPlay)
+    std::vector<float> rvRig_, rvRigR_, rvGain_, rvSongL_, rvSongR_;      // preview path scratch (prepareToPlay)
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
     static bool readAudioFile(juce::AudioFormatManager& fm, const juce::File& file,
                               tubforge::StereoAudioBuffer& outBuf, juce::String& outError);
@@ -230,8 +234,8 @@ private:
 
     juce::AudioFormatManager formatManager_;
 
-    // Real-time DSP (mono guitar -> dual-mono stereo)
-    tubforge::TubeAmpEngine ampEngine_;
+    // Real-time DSP (mono guitar -> mono or true dual-rig stereo)
+    tubforge::TubeAmpEngine ampEngine_, ampEngineR_;
     tubforge::SmartGate smartGate_;
     std::unique_ptr<tubforge::gateparams::Refs> gateRefs_;      // set in the constructor
     std::vector<float> sgPost_;                                 // the gate's opening, delayed by the amp's latency
@@ -239,19 +243,23 @@ private:
     static constexpr uint32_t kTunerRing = 1u << 16;               // 1.4 s at 48 kHz
     std::array<float, kTunerRing> tunerRing_ {};
     std::atomic<uint32_t> tunerWrite_ { 0 };
-    std::atomic<bool> profileDirty_ { false };
-    void markProfileChanged();                                   // after every change of activeProfile_
+    std::atomic<bool> profileDirty_ { false }, profileDirtyR_ { false };
+    void markProfileChanged(int channel = 0);                    // after every change of activeProfile_ / activeProfileR_
     std::atomic<uint32_t> profileGen_ { 0 };                    // counts those changes
     std::mutex stateJsonMutex_;                                  // the profile as JSON for the host's state, kept until it changes
-    juce::String stateJson_;
+    juce::String stateJson_, stateJsonR_;
     uint32_t stateJsonGen_ = 0;
-    void adoptActiveProfile();                                   // amp engine and gate range take over activeProfile_
-    std::array<std::atomic<float>*, 10> ampRefs_ {};            // the amp's knobs, in UserToneControls order (looked up once)
-    tubforge::UserToneControls lastControls_;                   // what the amp engine was last given
+    void adoptActiveProfile(int channel = 0);                    // amp engine and gate range take over activeProfile_
+    bool applyVoiceToChannel(const tubforge::AmpCaptureProfile& src, int voiceIndex, int channel);
+    void syncRightFromLeftParams();
+    int savedMonoVoice_ = 0;
+    bool rightCustomized_ = false;
+    std::array<std::atomic<float>*, 10> ampRefs_ {}, ampRefsR_ {}; // the amp's knobs, in UserToneControls order (looked up once)
+    tubforge::UserToneControls lastControls_, lastControlsR_;      // what each amp engine was last given
     std::atomic<float> presetGateRange_ { 0.0f };               // Smart Gate range the loaded capture asks for (0 = standard)
 
     mutable std::mutex profileMutex_;
-    tubforge::AmpCaptureProfile activeProfile_;
+    tubforge::AmpCaptureProfile activeProfile_, activeProfileR_;
 
     mutable std::mutex audioFilesMutex_;
     tubforge::StereoAudioBuffer diBuffer_;

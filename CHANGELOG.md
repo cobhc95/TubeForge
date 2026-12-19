@@ -1,12 +1,14 @@
 # TubeForge changelog
 
-## 0.2.2
+## 0.2.5
 
-- Expand the native C++ AVX WaveNet engine from 32 to 64 channels per layer array with zero extra latency, enabling high-capacity widened neural amp models (up to 64+64 channels) to run in real time.
-- Add the general multi-snapshot, multi-resolution neural album matcher (`Tools/amp_neural_match.py`) to the capture engine: widens the selected stock amp-only NAM via exact function-preserving expansion and trains across stratified time-aligned snapshots of both stereo guitar channels (pick-attack 512-pt, body 2048-pt, harmonic 4096-pt, envelope dynamics, 4-band harmonicity and inter-harmonic fizz suppression) jointly with multi-level playability and silence gating, with automatic rollback protection.
-- Pool per-side stereo attack alignments independently before averaging in `Tools/section_match.py`, preserving Left/Right swap invariance.
-- Update the *Waking the Demon* stock preset using the widened multi-snapshot neural engine (`EVH 5150 III Red` + `BG412S 14` + light Boost), cutting note-body fizz and improving both stereo match scores and upper-mid harmonic clarity.
-- Release a portable `TubeForge-Standalone.zip` alongside `TubeForge-Setup.exe` and `TubeForge-Runtime-3.zip` in GitHub Actions, and check for local or GitHub Runtime 3 on standalone launch when the capture runtime is not installed yet.
+- **Stereo Dual-Rig Mode (Mono default + Stereo toggle):** Add a **Mono / Stereo** toggle next to the preset/voice selector. Mono remains the default single-rig layout; switching to Stereo unfolds a parallel pedalboard row underneath (`L` top → Out L, `R` bottom → Out R) running two independent Drive + Neural Amp + Cabinet + Match EQ chains into one shared **Stereo Convolution Reverb**, shared **Smart Gate**, and shared **Stereo Limiter**, with full independent amp/cabinet browsing and `.nam`/`.wav` import on either row.
+- **Full Per-Voice Neural Chains (Average / Left / Right):** Each stereo voice inside a `.tubforge` preset can now carry its own complete neural amp, drive pedal, cabinet IR, and Match EQ — so even in Mono mode, choosing **Left** vs **Right** can switch between completely different neural amps when an album used different rigs side-to-side (100% backwards-compatible with older presets).
+- **Multi-Stage `32+32` (85,954-weight) Neural Engine + AVX2/FMA3 Runtime Dispatch:**
+  - Expand the native C++ WaveNet engine up to 64 channels per layer array with runtime CPUID dispatch to a new **AVX2 + FMA3** kernel (`NamKernelAvx2.cpp`), running `32+32` widened amps at `~12–13%` of one CPU core in Mono (~0.003 dB 44.1/48 kHz parity).
+  - Add full-clip FFT chroma coarse-to-fine alignment (`find_coarse_offset`), automatic `-10 dBFS` DI reference normalization, ultrasonic `8–15 kHz` speaker roll-off screening (`CabinetBank` + cut-only `finish_eq`), quiet-gap pickup-hum (`-48 dB`) silence training, Stage 3 pedalboard control polish (`cabLow`/`cabHigh` recall), independent Left/Right neural amp training with exact waveform phase & polarity lock, and automatic verified BS-RoFormer-SW guitar isolation (with offline fallback).
+  - Retrain all five bundled stock presets (*Waking the Demon*, *Pursuit Of Vikings*, *The Darkest Nights*, *Hades*, and *I Am Broken Too*) — improving every song across Average, Left, and Right stereo voices (`+0.8` to `+3.4` points, `-40` to `-83 dB` quiet floors).
+- **Portable Standalone + Offline/Online Runtime 3:** Release `TubeForge-Standalone.zip` alongside `TubeForge-Setup.exe` and `TubeForge-Runtime-3.zip` in GitHub Actions, with automatic local-ZIP offline detection and GitHub download prompt in both Setup and Standalone.
 
 ## 0.2.1
 

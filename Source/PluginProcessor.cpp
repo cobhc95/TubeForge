@@ -22,14 +22,25 @@ TubForgeAudioProcessor::TubForgeAudioProcessor()
     int k = 0;
     for (const char* id : { "inputDb", "gainScale", "tightOffset", "bassDb", "midDb", "trebleDb", "presenceDb", "gateDb", "outputDb", "cabEnabled" })
         ampRefs_[static_cast<size_t>(k++)] = apvts.getRawParameterValue(id);
+    k = 0;
+    for (const char* id : { "r_inputDb", "r_gainScale", "r_tightOffset", "r_bassDb", "r_midDb", "r_trebleDb", "r_presenceDb", "r_gateDb", "r_outputDb", "r_cabEnabled" })
+        ampRefsR_[static_cast<size_t>(k++)] = apvts.getRawParameterValue(id);
     ampOn_=apvts.getRawParameterValue("ampOn");
+    ampOnR_=apvts.getRawParameterValue("r_ampOn");
     limOn_=apvts.getRawParameterValue("limOn");
     driveOn_=apvts.getRawParameterValue("driveOn");
+    driveOnR_=apvts.getRawParameterValue("r_driveOn");
+    stereoMode_=apvts.getRawParameterValue("stereoMode");
     limiterRef_ = apvts.getRawParameterValue("limiter");
     for (size_t i=0; i<rig_.refs.size(); ++i)
+    {
         rig_.refs[i]=apvts.getRawParameterValue(tubforge::RigEffects::ids[i]);
+        rigR_.refs[i]=apvts.getRawParameterValue(tubforge::RigEffects::idsR[i]);
+    }
     ampEngine_.prepare(44100.0);
-    adoptActiveProfile();
+    ampEngineR_.prepare(44100.0);
+    adoptActiveProfile(0);
+    adoptActiveProfile(1);
     tubforge::presetstore::applyStartup(apvts, tubforge::presetstore::settingsIds(), "Settings");   // the player's own starting values
    #ifndef TUBFORGE_BENCH            // measurements start from no capture
     if (!loadPresetByName(kDefaultPresetName))
@@ -38,19 +49,28 @@ TubForgeAudioProcessor::TubForgeAudioProcessor()
 }
 
 // The active profile has changed: the audio side adopts it at its next block, the saved state is rebuilt on demand
-void TubForgeAudioProcessor::markProfileChanged()
+void TubForgeAudioProcessor::markProfileChanged(int channel)
 {
     inputMatch.edited();
     profileGen_.fetch_add(1);
-    profileDirty_.store(true);
+    if (channel == 1) profileDirtyR_.store(true);
+    else profileDirty_.store(true);
 }
 
 // The audio side takes over the active profile (caller holds profileMutex_, or nothing else can touch it yet)
-void TubForgeAudioProcessor::adoptActiveProfile()
+void TubForgeAudioProcessor::adoptActiveProfile(int channel)
 {
-    ampEngine_.setProfile(activeProfile_);
-    lastEq_ = true;
-    presetGateRange_.store(activeProfile_.gatePlayRangeDb);
+    if (channel == 1)
+    {
+        ampEngineR_.setProfile(activeProfileR_);
+        lastEqR_ = true;
+    }
+    else
+    {
+        ampEngine_.setProfile(activeProfile_);
+        lastEq_ = true;
+        presetGateRange_.store(activeProfile_.gatePlayRangeDb);
+    }
 }
 
 TubForgeAudioProcessor::~TubForgeAudioProcessor()
@@ -119,6 +139,43 @@ juce::AudioProcessorValueTreeState::ParameterLayout TubForgeAudioProcessor::crea
             juce::String(id)=="ampOn" ? "Amp enabled" : juce::String(id)=="limOn" ? "Limiter enabled" : "Drive enabled", true));
     add("masterIn","Rig input dB",-24,18,.1f,0);
     add("masterOut","Rig output dB",-36,12,.1f,0);
+
+    // Stereo Dual-Rig mode (default OFF = Mono) + independent Right channel parameters
+    params.push_back(std::make_unique<juce::AudioParameterBool>(juce::ParameterID("stereoMode", 1), "Stereo mode", false));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        juce::ParameterID("r_inputDb", 1), "Right Input", juce::NormalisableRange<float>(-18.0f, 18.0f, 0.1f), 0.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        juce::ParameterID("r_gainScale", 1), "Right Gain", juce::NormalisableRange<float>(0.25f, 2.5f, 0.01f, 0.7f), 1.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        juce::ParameterID("r_tightOffset", 1), "Right Tight", juce::NormalisableRange<float>(-100.0f, 200.0f, 1.0f), 0.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        juce::ParameterID("r_bassDb", 1), "Right Bass", juce::NormalisableRange<float>(-12.0f, 12.0f, 0.1f), 0.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        juce::ParameterID("r_midDb", 1), "Right Mid", juce::NormalisableRange<float>(-12.0f, 12.0f, 0.1f), 0.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        juce::ParameterID("r_trebleDb", 1), "Right Treble", juce::NormalisableRange<float>(-12.0f, 12.0f, 0.1f), 0.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        juce::ParameterID("r_presenceDb", 1), "Right Presence", juce::NormalisableRange<float>(-12.0f, 12.0f, 0.1f), 0.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        juce::ParameterID("r_gateDb", 1), "Right Gate", juce::NormalisableRange<float>(-90.0f, -20.0f, 0.5f), -90.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        juce::ParameterID("r_outputDb", 1), "Right Output", juce::NormalisableRange<float>(-24.0f, 12.0f, 0.1f), -2.5f));
+    params.push_back(std::make_unique<juce::AudioParameterBool>(
+        juce::ParameterID("r_cabEnabled", 1), "Right Cab IR", true));
+    params.push_back(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID("r_rigDrive", 1),
+        "Right Pedal", juce::StringArray{"Bypass","Boost","Green OD","Crunch","Preamp"}, 0));
+    add("r_pedalGain","Right Drive",0,1,.01f,.35f);
+    add("r_pedalTone","Right Tone",0,1,.01f,.5f);
+    add("r_pedalLevel","Right Pedal level",0,1,.01f,.5f);
+    add("r_cabLow","Right Low cut Hz",20,500,1,20);
+    add("r_cabHigh","Right High cut Hz",2000,20000,10,20000);
+    add("r_cabLevel","Right Cab level dB",-18,12,.1f,0);
+    params.push_back(std::make_unique<juce::AudioParameterBool>(juce::ParameterID("r_eqOn", 1), "Right Match EQ", true));
+    for (auto id : {"r_eq100","r_eq250","r_eq800","r_eq2k","r_eq5k","r_eq8k"})
+        add(id,id,-12,12,.1f,0);
+    for (auto id : {"r_ampOn", "r_driveOn"})
+        params.push_back(std::make_unique<juce::AudioParameterBool>(juce::ParameterID(id, 1),
+            juce::String(id)=="r_ampOn" ? "Right Amp enabled" : "Right Drive enabled", true));
     return { params.begin(), params.end() };
 }
 
@@ -131,20 +188,26 @@ void TubForgeAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBloc
     outTrim_.setCurrentAndTargetValue(juce::Decibels::decibelsToGain(mainOutput_->load()));
     inputMatch.prepare(currentSampleRate_);
     ampEngine_.prepare(currentSampleRate_);
+    ampEngineR_.prepare(currentSampleRate_);
     rig_.pedal = {};
     rig_.lo.reset(); rig_.hi.reset(); rig_.envelope=1;
     for (auto& f : rig_.filters) f.reset();
+    rigR_.pedal = {};
+    rigR_.lo.reset(); rigR_.hi.reset(); rigR_.envelope=1;
+    for (auto& f : rigR_.filters) f.reset();
     smartGate_.prepare(currentSampleRate_);
     sgPost_.assign(8192, 1.0f); sgPostPos_ = 0;
     reverb_.prepare(currentSampleRate_, samplesPerBlock);
     {
         const size_t n = static_cast<size_t>(std::max(16384, samplesPerBlock));
-        rvRig_.assign(n, 0.0f); rvGain_.assign(n, 0.0f); rvSongL_.assign(n, 0.0f); rvSongR_.assign(n, 0.0f);
+        rvRig_.assign(n, 0.0f); rvRigR_.assign(n, 0.0f); rvGain_.assign(n, 0.0f); rvSongL_.assign(n, 0.0f); rvSongR_.assign(n, 0.0f);
     }
     {
         std::lock_guard<std::mutex> lock(profileMutex_);
         tubforge::fitCabToRate(activeProfile_, currentSampleRate_);     // matched cabinet rebuilt for the host's rate
-        adoptActiveProfile();
+        tubforge::fitCabToRate(activeProfileR_, currentSampleRate_);
+        adoptActiveProfile(0);
+        adoptActiveProfile(1);
     }
     // The REC DI buffer (kMaxDiRecordSec) is allocated when REC DI is first pressed (startDiRecording, message thread), not for
     // every instance; here it only follows a change of sample rate while a recording is running.
@@ -166,6 +229,7 @@ void TubForgeAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBloc
 void TubForgeAudioProcessor::releaseResources()
 {
     ampEngine_.reset();
+    ampEngineR_.reset();
 }
 
 bool TubForgeAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
@@ -187,15 +251,29 @@ void TubForgeAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
     {
         std::unique_lock<std::mutex> lock(profileMutex_, std::try_to_lock);
         if (lock.owns_lock())
-            adoptActiveProfile();
+            adoptActiveProfile(0);
         else
             profileDirty_.store(true);
     }
-    if (getLatencySamples() != ampEngine_.latencySamples())
-        setLatencySamples(ampEngine_.latencySamples());
+    if (profileDirtyR_.exchange(false))
+    {
+        std::unique_lock<std::mutex> lock(profileMutex_, std::try_to_lock);
+        if (lock.owns_lock())
+            adoptActiveProfile(1);
+        else
+            profileDirtyR_.store(true);
+    }
+    const bool stereo = stereoMode_ != nullptr && stereoMode_->load() > 0.5f;
+    const int lat = stereo ? std::max(ampEngine_.latencySamples(), ampEngineR_.latencySamples())
+                           : ampEngine_.latencySamples();
+    if (getLatencySamples() != lat)
+        setLatencySamples(lat);
 
     const bool ampOn=ampOn_->load()>.5f, driveOn=driveOn_->load()>.5f;
+    const bool ampOnR=ampOnR_->load()>.5f, driveOnR=driveOnR_->load()>.5f;
     rig_.update(currentSampleRate_,limiterRef_->load()>.5f && limOn_->load()>.5f);
+    if (stereo)
+        rigR_.update(currentSampleRate_, false);
     if (lastEq_ != rig_.eq || voiceCabDirty_.load())
     {
         std::unique_lock<std::mutex> lock(profileMutex_,std::try_to_lock);
@@ -204,6 +282,16 @@ void TubForgeAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
             voiceCabDirty_.store(false);
             ampEngine_.setCabinet(activeProfile_,rig_.eq);
             lastEq_=rig_.eq;
+        }
+    }
+    if (stereo && (lastEqR_ != rigR_.eq || voiceCabDirtyR_.load()))
+    {
+        std::unique_lock<std::mutex> lock(profileMutex_,std::try_to_lock);
+        if (lock.owns_lock())
+        {
+            voiceCabDirtyR_.store(false);
+            ampEngineR_.setCabinet(activeProfileR_,rigR_.eq);
+            lastEqR_=rigR_.eq;
         }
     }
     // the knobs: read through pointers looked up once; the amp's filters are redesigned only when one has moved
@@ -222,6 +310,25 @@ void TubForgeAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
     {
         ampEngine_.setUserControls(ctrl);
         lastControls_ = ctrl;
+    }
+    tubforge::UserToneControls ctrlR;
+    if (stereo)
+    {
+        ctrlR.inputDb = ampRefsR_[0]->load();
+        ctrlR.gainScale = ampRefsR_[1]->load();
+        ctrlR.tightHzOffset = ampRefsR_[2]->load();
+        ctrlR.bassDb = ampRefsR_[3]->load();
+        ctrlR.midDb = ampRefsR_[4]->load();
+        ctrlR.trebleDb = ampRefsR_[5]->load();
+        ctrlR.presenceDb = ampRefsR_[6]->load();
+        ctrlR.gateDb = ampRefsR_[7]->load();
+        ctrlR.outputDb = ampRefsR_[8]->load();
+        ctrlR.cabEnabled = ampRefsR_[9]->load() > 0.5f;
+        if (!(ctrlR == lastControlsR_))
+        {
+            ampEngineR_.setUserControls(ctrlR);
+            lastControlsR_ = ctrlR;
+        }
     }
     {
         auto gp = tubforge::gateparams::read(*gateRefs_);
@@ -320,46 +427,94 @@ void TubForgeAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
     };
     // The rig: Smart Gate (off = the DI unchanged) -> amp -> the gate's opening after the amp.  The DI also goes to
     // the input meter and the tuner.
-    auto gateIn = [&](float di, float& openGain) noexcept {
+    auto gateDi = [&](float di, float& openGain) noexcept {
         di*=inTrim_.getNextValue();
         inPeak = std::max(inPeak, std::abs(di));
         tunerRing_[tw++ & (kTunerRing - 1)] = di;
         const float gated = smartGate_.processSample(di);
         openGain = postGateGain();
-        return driveOn ? rig_.pedal.process(gated) : gated;
+        return gated;
     };
-    auto runRig = [&](float di) noexcept {
+    auto runRigStereo = [&](float di, float& wetL, float& wetR) noexcept {
         float g = 1.0f;
-        const float x = gateIn(di, g);
-        const float wet = ampOn ? ampEngine_.processSample(x) : ampEngine_.bypassAmp(x);
-        return rig_.post(wet*g,ctrl.cabEnabled);
+        const float gated = gateDi(di, g);
+        const float xL = driveOn ? rig_.pedal.process(gated) : gated;
+        const float aL = ampOn ? ampEngine_.processSample(xL) : ampEngine_.bypassAmp(xL);
+        wetL = rig_.post(aL * g, ctrl.cabEnabled);
+        if (stereo)
+        {
+            const float xR = driveOnR ? rigR_.pedal.process(gated) : gated;
+            const float aR = ampOnR ? ampEngineR_.processSample(xR) : ampEngineR_.bypassAmp(xR);
+            wetR = rigR_.post(aR * g, ctrlR.cabEnabled);
+        }
+        else
+        {
+            wetR = wetL;
+        }
     };
 
     if (pvKind_ == kPreviewNone)
     {
-    // ---- no preview: exactly the v1.2 signal path, a chunk at a time so the amp model gets its samples together
+    // ---- no preview: chunked processing so each neural amp gets contiguous samples
     constexpr int kChunk = 128;
-    float rig[kChunk], open[kChunk];
+    float rigL[kChunk], rigR[kChunk], open[kChunk];
     for (int pos = 0; pos < numSamples; pos += kChunk)
     {
         const int m = std::min(kChunk, numSamples - pos);
-        for (int i = 0; i < m; ++i)
-            rig[i] = gateIn(liveInput(pos + i), open[i]);
-        if (ampOn) ampEngine_.processBlock(rig, rig, m);
-        else for (int i=0;i<m;++i) rig[i]=ampEngine_.bypassAmp(rig[i]);
-        for (int i = 0; i < m; ++i)
+        if (!stereo)
         {
-            const float wet = rig_.post(rig[i]*open[i],ctrl.cabEnabled);
-            outPeak = std::max(outPeak, std::abs(wet));
-            if (outL != nullptr) outL[pos + i] = wet;
-            if (outR != nullptr) outR[pos + i] = wet;
+            for (int i = 0; i < m; ++i)
+            {
+                const float gated = gateDi(liveInput(pos + i), open[i]);
+                rigL[i] = driveOn ? rig_.pedal.process(gated) : gated;
+            }
+            if (ampOn) ampEngine_.processBlock(rigL, rigL, m);
+            else for (int i=0;i<m;++i) rigL[i]=ampEngine_.bypassAmp(rigL[i]);
+            for (int i = 0; i < m; ++i)
+            {
+                const float wet = rig_.post(rigL[i]*open[i],ctrl.cabEnabled);
+                outPeak = std::max(outPeak, std::abs(wet));
+                if (outL != nullptr) outL[pos + i] = wet;
+                if (outR != nullptr) outR[pos + i] = wet;
+            }
+        }
+        else
+        {
+            for (int i = 0; i < m; ++i)
+            {
+                const float gated = gateDi(liveInput(pos + i), open[i]);
+                rigL[i] = driveOn ? rig_.pedal.process(gated) : gated;
+                rigR[i] = driveOnR ? rigR_.pedal.process(gated) : gated;
+            }
+            if (ampOn) ampEngine_.processBlock(rigL, rigL, m);
+            else for (int i=0;i<m;++i) rigL[i]=ampEngine_.bypassAmp(rigL[i]);
+            if (ampOnR) ampEngineR_.processBlock(rigR, rigR, m);
+            else for (int i=0;i<m;++i) rigR[i]=ampEngineR_.bypassAmp(rigR[i]);
+            for (int i = 0; i < m; ++i)
+            {
+                const float wL = rig_.post(rigL[i]*open[i], ctrl.cabEnabled);
+                const float wR = rigR_.post(rigR[i]*open[i], ctrlR.cabEnabled);
+                outPeak = std::max(outPeak, std::max(std::abs(wL), std::abs(wR)));
+                if (outL != nullptr && outR != nullptr)
+                {
+                    outL[pos + i] = wL;
+                    outR[pos + i] = wR;
+                }
+                else if (outL != nullptr)
+                {
+                    outL[pos + i] = 0.5f * (wL + wR);
+                }
+            }
         }
     }
-    // ---- the reverb: the last stage, on the rig (off: the signal passes untouched)
+    // ---- the reverb: shared stereo room across L and R (off: dry L & R pass untouched)
     if (outL != nullptr)
     {
-        if (rig_.before) rig_.limit(outL,nullptr,numSamples);
-        reverb_.process(outL, outL, outR, numSamples);
+        if (rig_.before) rig_.limit(outL, stereo ? outR : nullptr, numSamples);
+        if (stereo && outR != nullptr)
+            reverb_.processStereo(outL, outR, outL, outR, numSamples);
+        else
+            reverb_.process(outL, outL, outR, numSamples);
         trimOutput();
         if (!rig_.before) rig_.limit(outL,outR,numSamples);
         outPeak = 0.0f;
@@ -374,7 +529,7 @@ void TubForgeAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
     const float stepFast = sourceGone ? std::max(step, 1.0f / static_cast<float>(std::max(1, numSamples))) : step;
     const auto* src = pvSource_;
     const juce::int64 fadeLen = static_cast<juce::int64>(1.0f / step) + 1;
-    const bool reverbFits = static_cast<size_t>(numSamples) <= rvRig_.size();   // scratch sized in prepareToPlay
+    const bool reverbFits = static_cast<size_t>(numSamples) <= rvRig_.size() && static_cast<size_t>(numSamples) <= rvRigR_.size();
     for (int i = 0; i < numSamples; ++i)
     {
         const float live = liveInput(i);
@@ -392,16 +547,18 @@ void TubForgeAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
             }
         }
         const float g = pvGain_;
-        const float wet = runRig((pvKind_ == kPreviewDi) ? live + g * (pl - live) : live);
-        float oL = wet, oR = wet;
-        if (pvKind_ == kPreviewSong) { oL = wet + g * (pl - wet); oR = wet + g * (pr - wet); }
+        float wetL = 0.0f, wetR = 0.0f;
+        runRigStereo((pvKind_ == kPreviewDi) ? live + g * (pl - live) : live, wetL, wetR);
+        float oL = wetL, oR = wetR;
+        if (pvKind_ == kPreviewSong) { oL = wetL + g * (pl - wetL); oR = wetR + g * (pr - wetR); }
         outPeak = std::max(outPeak, std::max(std::abs(oL), std::abs(oR)));
         if (outL != nullptr) outL[i] = oL;
         if (outR != nullptr) outR[i] = oR;
         if (reverbFits)
         {
             const bool song = pvKind_ == kPreviewSong;
-            rvRig_[static_cast<size_t>(i)] = wet;
+            rvRig_[static_cast<size_t>(i)] = wetL;
+            rvRigR_[static_cast<size_t>(i)] = wetR;
             rvGain_[static_cast<size_t>(i)] = song ? g : 0.0f;
             rvSongL_[static_cast<size_t>(i)] = pl;
             rvSongR_[static_cast<size_t>(i)] = pr;
@@ -430,8 +587,11 @@ void TubForgeAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
     // ---- the reverb: the last stage, on the rig only; the song preview stays dry on top of it
     if (reverbFits && outL != nullptr)
     {
-        if (rig_.before) rig_.limit(rvRig_.data(),nullptr,numSamples);
-        reverb_.process(rvRig_.data(), outL, outR, numSamples);
+        if (rig_.before) rig_.limit(rvRig_.data(), stereo ? rvRigR_.data() : nullptr, numSamples);
+        if (stereo)
+            reverb_.processStereo(rvRig_.data(), rvRigR_.data(), outL, outR, numSamples);
+        else
+            reverb_.process(rvRig_.data(), outL, outR, numSamples);
         trimOutput();
         if (!rig_.before) rig_.limit(outL,outR,numSamples);
         outPeak = 0.0f;
@@ -1262,10 +1422,10 @@ juce::String TubForgeAudioProcessor::getTargetLabel() const
     return targetLabel_;
 }
 
-tubforge::AmpCaptureProfile TubForgeAudioProcessor::getActiveProfileCopy() const
+tubforge::AmpCaptureProfile TubForgeAudioProcessor::getActiveProfileCopy(int channel) const
 {
     std::lock_guard<std::mutex> lock(profileMutex_);
-    return activeProfile_;
+    return channel == 1 ? activeProfileR_ : activeProfile_;
 }
 
 juce::var TubForgeAudioProcessor::profileToJson(const tubforge::AmpCaptureProfile& p)
@@ -1460,6 +1620,55 @@ juce::var TubForgeAudioProcessor::profileToJson(const tubforge::AmpCaptureProfil
     return juce::var(obj);
 }
 
+static bool parseNamModelObj(juce::DynamicObject* nm, tubforge::OfficialNamWeights& dst)
+{
+    if (nm == nullptr) return false;
+    if (nm->getProperty("architecture").toString() != "WaveNet") return false;
+    dst.sampleRate = nm->hasProperty("sample_rate") ? static_cast<double>(nm->getProperty("sample_rate")) : 48000.0;
+    if (dst.sampleRate < 8000.0) dst.sampleRate = 48000.0;
+
+    auto* cfg = nm->getProperty("config").getDynamicObject();
+    if (cfg == nullptr) return false;
+    dst.headScale = cfg->hasProperty("head_scale") ? static_cast<float>(cfg->getProperty("head_scale")) : 0.02f;
+
+    dst.layerConfigs.clear();
+    if (auto* lArr = cfg->getProperty("layers").getArray())
+    {
+        for (const auto& item : *lArr)
+        {
+            if (auto* lo = item.getDynamicObject())
+            {
+                tubforge::NamLayerConfig lc;
+                lc.inputSize = static_cast<int>(lo->getProperty("input_size"));
+                lc.conditionSize = static_cast<int>(lo->getProperty("condition_size"));
+                lc.headSize = static_cast<int>(lo->getProperty("head_size"));
+                lc.channels = static_cast<int>(lo->getProperty("channels"));
+                lc.kernelSize = static_cast<int>(lo->getProperty("kernel_size"));
+                lc.gated = static_cast<bool>(lo->getProperty("gated"));
+                lc.headBias = static_cast<bool>(lo->getProperty("head_bias"));
+                auto actStr = lo->getProperty("activation").toString();
+                if (actStr == "ReLU") lc.activation = tubforge::NamActivation::ReLU;
+                else if (actStr == "SiLU") lc.activation = tubforge::NamActivation::SiLU;
+                else if (actStr == "LeakyReLU") lc.activation = tubforge::NamActivation::LeakyReLU;
+                else lc.activation = tubforge::NamActivation::Tanh;
+                if (auto* dArr = lo->getProperty("dilations").getArray())
+                    for (const auto& dv : *dArr) lc.dilations.push_back(static_cast<int>(dv));
+                dst.layerConfigs.push_back(std::move(lc));
+            }
+        }
+    }
+
+    dst.weights.clear();
+    if (auto* wArr = nm->getProperty("weights").getArray())
+    {
+        dst.weights.reserve(static_cast<size_t>(wArr->size()));
+        for (const auto& wv : *wArr) dst.weights.push_back(static_cast<float>(wv));
+    }
+
+    dst.valid = (!dst.layerConfigs.empty() && !dst.weights.empty());
+    return dst.valid;
+}
+
 bool TubForgeAudioProcessor::jsonToProfile(const juce::var& v, tubforge::AmpCaptureProfile& out)
 {
     auto* obj = v.getDynamicObject();
@@ -1593,54 +1802,6 @@ bool TubForgeAudioProcessor::jsonToProfile(const juce::var& v, tubforge::AmpCapt
             out.diffAmp.valid = true;
         }
     }
-
-    auto parseNamModelObj = [](juce::DynamicObject* nm, tubforge::OfficialNamWeights& dst) -> bool {
-        if (nm == nullptr) return false;
-        if (nm->getProperty("architecture").toString() != "WaveNet") return false;
-        dst.sampleRate = nm->hasProperty("sample_rate") ? static_cast<double>(nm->getProperty("sample_rate")) : 48000.0;
-        if (dst.sampleRate < 8000.0) dst.sampleRate = 48000.0;
-
-        auto* cfg = nm->getProperty("config").getDynamicObject();
-        if (cfg == nullptr) return false;
-        dst.headScale = cfg->hasProperty("head_scale") ? static_cast<float>(cfg->getProperty("head_scale")) : 0.02f;
-
-        dst.layerConfigs.clear();
-        if (auto* lArr = cfg->getProperty("layers").getArray())
-        {
-            for (const auto& item : *lArr)
-            {
-                if (auto* lo = item.getDynamicObject())
-                {
-                    tubforge::NamLayerConfig lc;
-                    lc.inputSize = static_cast<int>(lo->getProperty("input_size"));
-                    lc.conditionSize = static_cast<int>(lo->getProperty("condition_size"));
-                    lc.headSize = static_cast<int>(lo->getProperty("head_size"));
-                    lc.channels = static_cast<int>(lo->getProperty("channels"));
-                    lc.kernelSize = static_cast<int>(lo->getProperty("kernel_size"));
-                    lc.gated = static_cast<bool>(lo->getProperty("gated"));
-                    lc.headBias = static_cast<bool>(lo->getProperty("head_bias"));
-                    auto actStr = lo->getProperty("activation").toString();
-                    if (actStr == "ReLU") lc.activation = tubforge::NamActivation::ReLU;
-                    else if (actStr == "SiLU") lc.activation = tubforge::NamActivation::SiLU;
-                    else if (actStr == "LeakyReLU") lc.activation = tubforge::NamActivation::LeakyReLU;
-                    else lc.activation = tubforge::NamActivation::Tanh;
-                    if (auto* dArr = lo->getProperty("dilations").getArray())
-                        for (const auto& dv : *dArr) lc.dilations.push_back(static_cast<int>(dv));
-                    dst.layerConfigs.push_back(std::move(lc));
-                }
-            }
-        }
-
-        dst.weights.clear();
-        if (auto* wArr = nm->getProperty("weights").getArray())
-        {
-            dst.weights.reserve(static_cast<size_t>(wArr->size()));
-            for (const auto& wv : *wArr) dst.weights.push_back(static_cast<float>(wv));
-        }
-
-        dst.valid = (!dst.layerConfigs.empty() && !dst.weights.empty());
-        return dst.valid;
-    };
 
     // Support both .tubforge presets containing a NAM model AND standalone raw .nam files!
     out.useOfficialNam = static_cast<bool>(obj->getProperty("useOfficialNam"));
@@ -2159,18 +2320,18 @@ static float calibrateOutputGain(const tubforge::AmpCaptureProfile& profile)
     return juce::jlimit(0.05f, 8.0f, kUnmatchedOutRms / static_cast<float>(std::sqrt(so / static_cast<double>(co))));
 }
 
-void TubForgeAudioProcessor::playAmpUnmatched(const juce::File& nam, const juce::String& displayName)
+void TubForgeAudioProcessor::playAmpUnmatched(const juce::File& nam, const juce::String& displayName, int channel)
 {
     {
         std::lock_guard<std::mutex> sl(statusMutex_);
-        captureStatus_ = "Loading " + displayName + "...";
+        captureStatus_ = "Loading " + displayName + (channel == 1 ? " (Right)..." : "...");
     }
     float inDb = 0.0f;
     {
         std::lock_guard<std::mutex> fl(audioFilesMutex_);
         inDb = unmatchedInputGainDb(diBuffer_);
     }
-    worker_.addJob([this, nam, displayName, inDb] {
+    worker_.addJob([this, nam, displayName, inDb, channel] {
         tubforge::AmpCaptureProfile p;
         if (!jsonToProfile(juce::JSON::parse(nam), p) || !p.officialNam.valid)
         {
@@ -2182,7 +2343,7 @@ void TubForgeAudioProcessor::playAmpUnmatched(const juce::File& nam, const juce:
         p.officialNam.modelName = p.name;
         p.officialNam.inputGainDb = inDb;
         p.sampleRate = kUnmatchedRate;
-        auto original = getActiveProfileCopy();
+        auto original = getActiveProfileCopy(channel);
         ensureCabinet(original);
         const bool keepCab = original.valid || original.cabRate>8000;
         p.cabIr = keepCab ? original.cabIr : makeDefaultCabIr(kUnmatchedRate);
@@ -2196,17 +2357,29 @@ void TubForgeAudioProcessor::playAmpUnmatched(const juce::File& nam, const juce:
         tubforge::fitCabToRate(p, hostRate_.load());
         {
             std::lock_guard<std::mutex> lock(profileMutex_);
-            inputMatch.reset();
-            activeProfile_ = p;
+            if (channel == 1)
+            {
+                activeProfileR_ = p;
+                rightCustomized_ = true;
+            }
+            else
+            {
+                inputMatch.reset();
+                activeProfile_ = p;
+                if (!isStereoMode() && !rightCustomized_)
+                    activeProfileR_ = p;
+            }
         }
-        markProfileChanged();
+        markProfileChanged(channel);
+        if (channel == 0 && !isStereoMode() && !rightCustomized_)
+            markProfileChanged(1);
         std::lock_guard<std::mutex> sl(statusMutex_);
-        currentPresetName_.clear();
-        captureStatus_ = "Playing " + displayName + " through " + juce::String(p.cabModelName);
+        if (channel == 0) currentPresetName_.clear();
+        captureStatus_ = "Playing " + displayName + (channel == 1 ? " (Right)" : "") + " through " + juce::String(p.cabModelName);
     });
 }
 
-void TubForgeAudioProcessor::startTrainAmp(const juce::File& nam, const juce::String& displayName)
+void TubForgeAudioProcessor::startTrainAmp(const juce::File& nam, const juce::String& displayName, int channel)
 {
     if (isCapturing_.load()) return;
     auto setStatus = [this](float p, const juce::String& s) {
@@ -2233,13 +2406,16 @@ void TubForgeAudioProcessor::startTrainAmp(const juce::File& nam, const juce::St
         captureThread_.join();
     isCapturing_.store(true);
     captureProgress_.store(0.02f);
-    auto selected = getActiveProfileCopy();
+    auto selected = getActiveProfileCopy(channel);
+    auto& aRefs = (channel == 1) ? ampRefsR_ : ampRefs_;
+    auto& rFx = (channel == 1) ? rigR_ : rig_;
+    auto* dOn = (channel == 1) ? driveOnR_ : driveOn_;
     ensureCabinet(selected);
     const bool same = selected.useOfficialNam && juce::String(selected.officialNam.modelName)==displayName;
     const float inDb = same ? selected.officialNam.inputGainDb : unmatchedInputGainDb(di);
-    auto hp=juce::jlimit(0.f,500.f,(same?selected.officialNam.preHpfHz:0.f)+ampRefs_[2]->load());
+    auto hp=juce::jlimit(0.f,500.f,(same?selected.officialNam.preHpfHz:0.f)+aRefs[2]->load());
     if(hp<=28) hp=0;
-    const float gainOffset=ampRefs_[0]->load()+juce::Decibels::gainToDecibels(ampRefs_[1]->load());
+    const float gainOffset=aRefs[0]->load()+juce::Decibels::gainToDecibels(aRefs[1]->load());
     const auto generation=profileGen_.load();
     auto snapshot=profileToJson(selected);
     auto* settings=new juce::DynamicObject();
@@ -2251,8 +2427,8 @@ void TubForgeAudioProcessor::startTrainAmp(const juce::File& nam, const juce::St
     snapshot.getDynamicObject()->setProperty("fixedInputTrimDb",fixedTrim);
     snapshot.getDynamicObject()->setProperty("rigParameters",juce::var(settings));
     tubforge::DriveStage pedal;
-    pedal.set(di.sampleRate,driveOn_->load()>.5f ? int(rig_.refs[0]->load()) : 0,rig_.refs[1]->load(),rig_.refs[2]->load(),rig_.refs[3]->load());
-    const bool raw = selected.hasBaseCab && rig_.refs[7]->load()<.5f;
+    pedal.set(di.sampleRate,dOn->load()>.5f ? int(rFx.refs[0]->load()) : 0,rFx.refs[1]->load(),rFx.refs[2]->load(),rFx.refs[3]->load());
+    const bool raw = selected.hasBaseCab && rFx.refs[7]->load()<.5f;
     captureThread_ = std::thread([this, nam, displayName, di = std::move(di), diFile, live, root, script, pyExe, inDb,
                                   setStatus, selected=std::move(selected), snapshot, settings, same, pedal, raw, hp, gainOffset, generation, trainInput]() mutable {
         auto tmpDir = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("TubeForgeTrain","",false);
@@ -2453,8 +2629,10 @@ juce::String TubForgeAudioProcessor::getCurrentPresetName() const
 
 bool TubForgeAudioProcessor::saveProfileToFile(const juce::File& file) const
 {
-    auto p = getActiveProfileCopy();
+    auto p = getActiveProfileCopy(0);
     auto profile=profileToJson(p);
+    if (isStereoMode() || rightCustomized_)
+        profile.getDynamicObject()->setProperty("rightProfile", profileToJson(getActiveProfileCopy(1)));
     auto* params=new juce::DynamicObject();
     for (auto* param:getParameters())
         if (auto* q=dynamic_cast<juce::RangedAudioParameter*>(param))
@@ -2473,13 +2651,15 @@ bool TubForgeAudioProcessor::loadProfileFromFile(const juce::File& file)
     if (!jsonToProfile(parsed, loaded))
         return false;
 
-    for (auto id : {"ampOn","limOn","driveOn"})
+    const bool hasExplicitParams = parsed["rigParameters"].getDynamicObject() != nullptr;
+    for (auto id : {"ampOn","limOn","driveOn","r_ampOn","r_driveOn"})
         if (!parsed["rigParameters"].hasProperty(id)) apvts.getParameter(id)->setValueNotifyingHost(1.f);
     if (auto* settings=parsed["rigParameters"].getDynamicObject())
     {
         for (const auto& item:settings->getProperties())
-            if (auto* q=apvts.getParameter(item.name.toString()))
-                q->setValueNotifyingHost(juce::jlimit(0.f,1.f,float(item.value)));
+            if (item.name.toString() != "stereoMode")
+                if (auto* q=apvts.getParameter(item.name.toString()))
+                    q->setValueNotifyingHost(juce::jlimit(0.f,1.f,float(item.value)));
     }
     else
     {
@@ -2497,11 +2677,34 @@ bool TubForgeAudioProcessor::loadProfileFromFile(const juce::File& file)
         }
     }
     tubforge::fitCabToRate(loaded, hostRate_.load());
+    tubforge::AmpCaptureProfile loadedR = loaded;
+    bool customR = false;
+    if (parsed.hasProperty("rightProfile") && jsonToProfile(parsed["rightProfile"], loadedR))
+    {
+        tubforge::fitCabToRate(loadedR, hostRate_.load());
+        customR = true;
+    }
     {
         std::lock_guard<std::mutex> lock(profileMutex_);
         activeProfile_ = loaded;
+        activeProfileR_ = loadedR;
+        savedMonoVoice_ = loaded.matchVoice;
+        rightCustomized_ = customR;
     }
-    markProfileChanged();
+    if (!hasExplicitParams && !customR)
+        syncRightFromLeftParams();
+    markProfileChanged(0);
+    markProfileChanged(1);
+
+    // Pre-populate Right channel with the Right voice (index 2) if 3 voices exist,
+    // and if already in Stereo mode, put Left voice (index 1) on Left channel too!
+    if (!customR && loaded.voiceCount == 3)
+    {
+        applyVoiceToChannel(loaded, 2, 1);
+        if (isStereoMode())
+            applyVoiceToChannel(loaded, 1, 0);
+    }
+
     const auto stock=getStockPresetsDirectory();
     const bool factory=stock.isDirectory() && file.isAChildOf(stock) && !parsed.hasProperty("rigParameters");
     inputMatch.select(float(parsed.getProperty("inputReferenceDb",-12.f)),factory,
@@ -2514,7 +2717,7 @@ bool TubForgeAudioProcessor::loadProfileFromFile(const juce::File& file)
     return true;
 }
 
-bool TubForgeAudioProcessor::loadCustomCabIrFile(const juce::File& file)
+bool TubForgeAudioProcessor::loadCustomCabIrFile(const juce::File& file, int channel)
 {
     double rate=0;
     std::vector<float> ir;
@@ -2549,20 +2752,24 @@ bool TubForgeAudioProcessor::loadCustomCabIrFile(const juce::File& file)
 
     {
         std::lock_guard<std::mutex> lock(profileMutex_);
-        activeProfile_.matchVoices.clear();
-        activeProfile_.voiceCount=0;
-        activeProfile_.matchScorePercent=0;
-        activeProfile_.cabIr = newIr;
-        activeProfile_.cabRate=rate;
-        activeProfile_.hasBaseCab=false;
+        auto& targetProf = (channel == 1) ? activeProfileR_ : activeProfile_;
+        targetProf.matchVoices.clear();
+        targetProf.voiceCount=0;
+        targetProf.matchScorePercent=0;
+        targetProf.cabIr = newIr;
+        targetProf.cabRate=rate;
+        targetProf.hasBaseCab=false;
         const auto dir=getUserCabinetsDirectory();
-        activeProfile_.cabModelName = (file.isAChildOf(dir) ? gearName(file,dir) : file.getFileNameWithoutExtension()).toStdString();
-        tubforge::fitCabToRate(activeProfile_, hostRate_.load());
+        targetProf.cabModelName = (file.isAChildOf(dir) ? gearName(file,dir) : file.getFileNameWithoutExtension()).toStdString();
+        tubforge::fitCabToRate(targetProf, hostRate_.load());
+        if (channel == 1) rightCustomized_ = true;
+        else if (!isStereoMode() && !rightCustomized_) activeProfileR_ = activeProfile_;
     }
-    markProfileChanged();
+    markProfileChanged(channel);
+    if (channel == 0 && !isStereoMode() && !rightCustomized_) markProfileChanged(1);
     {
         std::lock_guard<std::mutex> sl(statusMutex_);
-        captureStatus_ = "Loaded Studio Cab IR: " + file.getFileNameWithoutExtension();
+        captureStatus_ = "Loaded Studio Cab IR" + juce::String(channel == 1 ? " (Right): " : ": ") + file.getFileNameWithoutExtension();
     }
     return true;
 }
@@ -2582,18 +2789,24 @@ void TubForgeAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
     auto xml = state.createXml();
     // The profile as JSON (about 360 KB) is only written out again when the profile has changed: hosts ask for the
     // state on every save, autosave and undo point.
-    juce::String profileJson;
+    juce::String profileJson, profileJsonR;
     {
         std::lock_guard<std::mutex> lock(stateJsonMutex_);
         const auto gen = profileGen_.load();
         if (stateJsonGen_ != gen || stateJson_.isEmpty())
         {
-            stateJson_ = juce::JSON::toString(profileToJson(getActiveProfileCopy()), true);
+            stateJson_ = juce::JSON::toString(profileToJson(getActiveProfileCopy(0)), true);
+            stateJsonR_ = (isStereoMode() || rightCustomized_)
+                              ? juce::JSON::toString(profileToJson(getActiveProfileCopy(1)), true)
+                              : juce::String();
             stateJsonGen_ = gen;
         }
         profileJson = stateJson_;
+        profileJsonR = stateJsonR_;
     }
     xml->setAttribute("tubforgeProfileJson", profileJson);
+    if (profileJsonR.isNotEmpty())
+        xml->setAttribute("tubforgeProfileJsonR", profileJsonR);
     tubforge::gateparams::saveLearned(*xml, smartGate_);
     xml->setAttribute("tubforgePresetName", getCurrentPresetName());       // the amp preset's name, shown again on reopening
     storeInputMatch(*xml);
@@ -2607,6 +2820,8 @@ void TubForgeAudioProcessor::setStateInformation(const void* data, int sizeInByt
     {
         const auto profileJson = xmlState->getStringAttribute("tubforgeProfileJson");
         xmlState->removeAttribute("tubforgeProfileJson");
+        const auto profileJsonR = xmlState->getStringAttribute("tubforgeProfileJsonR");
+        xmlState->removeAttribute("tubforgeProfileJsonR");
         const auto presetName = xmlState->getStringAttribute("tubforgePresetName");     // empty before 0.1.11
         xmlState->removeAttribute("tubforgePresetName");
         tubforge::gateparams::loadLearned(*xmlState, smartGate_);
@@ -2643,11 +2858,23 @@ void TubForgeAudioProcessor::setStateInformation(const void* data, int sizeInByt
             if (jsonToProfile(juce::JSON::parse(profileJson), loaded))
             {
                 tubforge::fitCabToRate(loaded, hostRate_.load());
+                tubforge::AmpCaptureProfile loadedR = loaded;
+                bool hasR = false;
+                if (profileJsonR.isNotEmpty() && jsonToProfile(juce::JSON::parse(profileJsonR), loadedR))
+                {
+                    tubforge::fitCabToRate(loadedR, hostRate_.load());
+                    hasR = true;
+                }
                 {
                     std::lock_guard<std::mutex> lock(profileMutex_);
                     activeProfile_ = loaded;
-                    markProfileChanged();
+                    activeProfileR_ = loadedR;
+                    rightCustomized_ = hasR;
+                    markProfileChanged(0);
+                    markProfileChanged(1);
                 }
+                if (!hasR && loaded.voiceCount == 3)
+                    applyVoiceToChannel(loaded, 2, 1);
                 std::lock_guard<std::mutex> sl(statusMutex_);
                 currentPresetName_ = presetName;          // the project's own capture: not the preset a new TubeForge opens with
             }
@@ -2690,7 +2917,9 @@ bool TubForgeAudioProcessor::saveProgram(const juce::String& name)
             e->setAttribute("v", static_cast<double>(p->convertFrom0to1(p->getValue())));
         }
     tubforge::gateparams::saveLearned(xml, smartGate_);
-    xml.createNewChildElement("amp")->addTextElement(juce::JSON::toString(profileToJson(getActiveProfileCopy()), true));
+    xml.createNewChildElement("amp")->addTextElement(juce::JSON::toString(profileToJson(getActiveProfileCopy(0)), true));
+    if (isStereoMode() || rightCustomized_)
+        xml.createNewChildElement("ampR")->addTextElement(juce::JSON::toString(profileToJson(getActiveProfileCopy(1)), true));
     storeInputMatch(xml);
     if (!xml.writeTo(getProgramsDirectory().getChildFile(name + ".tubprogram"))) return false;
     apvts.state.setProperty("programName", name, nullptr);
@@ -2710,9 +2939,20 @@ bool TubForgeAudioProcessor::loadProgram(const juce::String& name)
         if (jsonToProfile(juce::JSON::parse(amp->getAllSubText()), loaded))
         {
             tubforge::fitCabToRate(loaded, hostRate_.load());
+            tubforge::AmpCaptureProfile loadedR = loaded;
+            bool hasR = false;
+            if (auto* ampR = xml->getChildByName("ampR"))
+                if (jsonToProfile(juce::JSON::parse(ampR->getAllSubText()), loadedR))
+                {
+                    tubforge::fitCabToRate(loadedR, hostRate_.load());
+                    hasR = true;
+                }
             std::lock_guard<std::mutex> lock(profileMutex_);
             activeProfile_ = loaded;
-            markProfileChanged();
+            activeProfileR_ = loadedR;
+            rightCustomized_ = hasR;
+            markProfileChanged(0);
+            markProfileChanged(1);
         }
     }
     for (auto* e : xml->getChildWithTagNameIterator("p"))
@@ -2763,48 +3003,190 @@ void TubForgeAudioProcessor::restoreInputMatch(const juce::XmlElement& x)
                       float(x.getDoubleAttribute("matchTrim",0)));
 }
 
-// Side choices share the neural amp, cabinet and pedal. Only recall the
-// measured cabinet correction, Match EQ and graph. A side change must not reload the amp.
-bool TubForgeAudioProcessor::selectMatchVoice(int index)
+void TubForgeAudioProcessor::syncRightFromLeftParams()
 {
-    auto p=getActiveProfileCopy();
-    if(index<0 || index>=p.voiceCount) return false;
-    auto voices=juce::JSON::parse(juce::String(p.matchVoices));
-    const auto& item=voices[index];
-    auto* ir=item["cabIr"].getArray();
-    if(!ir || ir->size()!=int(p.cabIr.size())) return false;
-    for(int j=0;j<ir->size();++j) p.cabIr[size_t(j)]=float((*ir)[j]);
-    tubforge::fitCabToRate(p,hostRate_.load());
-    auto* gains=item["gains"].getArray();
-    auto* target=item["target"].getArray();
-    auto* matched=item["matched"].getArray();
-    if(!gains || gains->size()!=6 || !target || !matched ||
-        target->size()!=int(p.targetSpectrumDb.size()) || matched->size()!=target->size()) return false;
+    static constexpr const char* kPairs[][2] = {
+        {"inputDb","r_inputDb"}, {"gainScale","r_gainScale"}, {"tightOffset","r_tightOffset"},
+        {"bassDb","r_bassDb"}, {"midDb","r_midDb"}, {"trebleDb","r_trebleDb"},
+        {"presenceDb","r_presenceDb"}, {"gateDb","r_gateDb"}, {"outputDb","r_outputDb"},
+        {"cabEnabled","r_cabEnabled"}, {"ampOn","r_ampOn"}, {"driveOn","r_driveOn"},
+        {"rigDrive","r_rigDrive"}, {"pedalGain","r_pedalGain"}, {"pedalTone","r_pedalTone"},
+        {"pedalLevel","r_pedalLevel"}, {"cabLow","r_cabLow"}, {"cabHigh","r_cabHigh"},
+        {"cabLevel","r_cabLevel"}, {"eqOn","r_eqOn"}, {"eq100","r_eq100"}, {"eq250","r_eq250"},
+        {"eq800","r_eq800"}, {"eq2k","r_eq2k"}, {"eq5k","r_eq5k"}, {"eq8k","r_eq8k"}
+    };
+    for (const auto& pair : kPairs)
+        if (auto* src = apvts.getParameter(pair[0]))
+            if (auto* dst = apvts.getParameter(pair[1]))
+                dst->setValueNotifyingHost(src->getValue());
+}
+
+// Recall a matched voice (Average / Left / Right) into channel 0 (Left/Mono) or channel 1 (Right).
+// Supports both legacy presets (cabIr + 6-band EQ only) and 0.2.5 presets carrying an independent
+// per-side neural amp (namModel, namModelName, namInputGainDb, outputGain, pedal, cabLow/High).
+bool TubForgeAudioProcessor::applyVoiceToChannel(const tubforge::AmpCaptureProfile& src, int index, int channel)
+{
+    if (index < 0 || index >= src.voiceCount) return false;
+    auto voices = juce::JSON::parse(juce::String(src.matchVoices));
+    const auto& item = voices[index];
+    auto* ir = item["cabIr"].getArray();
+    if (!ir || ir->size() != int(src.cabIr.size())) return false;
+
+    tubforge::AmpCaptureProfile p = src;
+    for (int j = 0; j < ir->size(); ++j) p.cabIr[size_t(j)] = float((*ir)[j]);
+    if (auto* bIr = item["baseCabIr"].getArray(); bIr && bIr->size() == int(p.baseCab.size()))
+    {
+        p.hasBaseCab = true;
+        for (int j = 0; j < bIr->size(); ++j) p.baseCab[size_t(j)] = float((*bIr)[j]);
+    }
+    if (item.hasProperty("cabModelName"))
+    {
+        auto cn = item["cabModelName"].toString();
+        if (cn.isNotEmpty()) p.cabModelName = cn.toStdString();
+    }
+
+    bool ampChanged = false;
+    if (auto* nm = item["namModel"].getDynamicObject())
+    {
+        tubforge::OfficialNamWeights w;
+        if (parseNamModelObj(nm, w))
+        {
+            w.inputGainDb = item.hasProperty("namInputGainDb") ? float(item["namInputGainDb"]) : p.officialNam.inputGainDb;
+            w.preHpfHz = item.hasProperty("namPreHpfHz") ? float(item["namPreHpfHz"]) : p.officialNam.preHpfHz;
+            w.preMidDb = item.hasProperty("namPreMidDb") ? float(item["namPreMidDb"]) : p.officialNam.preMidDb;
+            w.preMidHz = item.hasProperty("namPreMidHz") ? float(item["namPreMidHz"]) : p.officialNam.preMidHz;
+            w.modelName = item.hasProperty("namModelName") ? item["namModelName"].toString().toStdString() : p.officialNam.modelName;
+            p.useOfficialNam = true;
+            p.officialNam = std::move(w);
+            if (item.hasProperty("outputGain")) p.params.outputGain = float(item["outputGain"]);
+            if (item.hasProperty("noiseTrained")) p.noiseTrained = bool(item["noiseTrained"]);
+            ampChanged = true;
+        }
+    }
+
+    tubforge::fitCabToRate(p, hostRate_.load());
+    auto* gains = item["gains"].getArray();
+    auto* target = item["target"].getArray();
+    auto* matched = item["matched"].getArray();
+    if (!gains || gains->size() != 6 || !target || !matched ||
+        target->size() != int(p.targetSpectrumDb.size()) || matched->size() != target->size()) return false;
+
+    p.matchVoice = index;
+    p.matchedNotes = int(item["notes"]);
+    p.matchedSections = int(item["sections"]);
+    p.matchScorePercent = float(item["score"]);
+    for (int i = 0; i < target->size(); ++i)
+    {
+        p.targetSpectrumDb[size_t(i)] = float((*target)[i]);
+        p.matchedSpectrumDb[size_t(i)] = float((*matched)[i]);
+    }
+
     {
         std::lock_guard<std::mutex> lock(profileMutex_);
-        if(activeProfile_.matchVoices!=p.matchVoices) return false;
-        activeProfile_.cabIr=p.cabIr;
-        activeProfile_.cabHost=std::move(p.cabHost);
-        activeProfile_.cabHostSr=p.cabHostSr;
-        voiceCabDirty_.store(true);
-        activeProfile_.matchVoice=index;
-        activeProfile_.matchedNotes=int(item["notes"]);
-        activeProfile_.matchedSections=int(item["sections"]);
-        activeProfile_.matchScorePercent=float(item["score"]);
-        for(int i=0;i<target->size();++i) {
-            activeProfile_.targetSpectrumDb[size_t(i)]=float((*target)[i]);
-            activeProfile_.matchedSpectrumDb[size_t(i)]=float((*matched)[i]);
+        if (channel == 0 && activeProfile_.matchVoices != src.matchVoices) return false;
+        auto& dst = (channel == 1) ? activeProfileR_ : activeProfile_;
+        if (ampChanged || channel == 1)
+        {
+            dst = std::move(p);
+            if (channel == 1) profileDirtyR_.store(true);
+            else profileDirty_.store(true);
+        }
+        else
+        {
+            dst.cabIr = p.cabIr;
+            dst.cabHost = std::move(p.cabHost);
+            dst.cabHostSr = p.cabHostSr;
+            dst.cabModelName = p.cabModelName;
+            if (p.hasBaseCab) { dst.hasBaseCab = true; dst.baseCab = p.baseCab; dst.baseHost = std::move(p.baseHost); }
+            dst.matchVoice = index;
+            dst.matchedNotes = p.matchedNotes;
+            dst.matchedSections = p.matchedSections;
+            dst.matchScorePercent = p.matchScorePercent;
+            dst.targetSpectrumDb = p.targetSpectrumDb;
+            dst.matchedSpectrumDb = p.matchedSpectrumDb;
+            voiceCabDirty_.store(true);
         }
         profileGen_.fetch_add(1);
     }
-    const bool follow=inputMatch.enabled.load();
-    int i=0;
-    for(auto id:{"eq100","eq250","eq800","eq2k","eq5k","eq8k"}) {
-        auto* q=apvts.getParameter(id);
-        q->beginChangeGesture();
-        q->setValueNotifyingHost(q->convertTo0to1(juce::jlimit(-12.f,12.f,float((*gains)[i++]))));
-        q->endChangeGesture();
-    }
-    if(follow) inputMatch.apply();
+
+    const bool follow = (channel == 0) && inputMatch.enabled.load();
+    auto setNative = [&](const char* id, float val) {
+        if (auto* q = apvts.getParameter(id))
+        {
+            q->beginChangeGesture();
+            q->setValueNotifyingHost(q->convertTo0to1(val));
+            q->endChangeGesture();
+        }
+    };
+    const char* eqIds[6] = {
+        channel == 1 ? "r_eq100" : "eq100", channel == 1 ? "r_eq250" : "eq250",
+        channel == 1 ? "r_eq800" : "eq800", channel == 1 ? "r_eq2k"  : "eq2k",
+        channel == 1 ? "r_eq5k"  : "eq5k",  channel == 1 ? "r_eq8k"  : "eq8k"
+    };
+    for (int i = 0; i < 6; ++i)
+        setNative(eqIds[i], juce::jlimit(-12.f, 12.f, float((*gains)[i])));
+
+    // Recall per-voice pedal & cab cut settings if stored inside the voice
+    static constexpr const char* kVoiceCtrl[][2] = {
+        {"rigDrive","r_rigDrive"}, {"pedalGain","r_pedalGain"}, {"pedalTone","r_pedalTone"},
+        {"pedalLevel","r_pedalLevel"}, {"cabLow","r_cabLow"}, {"cabHigh","r_cabHigh"}
+    };
+    for (const auto& kv : kVoiceCtrl)
+        if (item.hasProperty(kv[0]) && (item[kv[0]].isDouble() || item[kv[0]].isInt() || item[kv[0]].isInt64()))
+            setNative(channel == 1 ? kv[1] : kv[0], float(item[kv[0]]));
+
+    if (follow) inputMatch.apply();
     return true;
+}
+
+bool TubForgeAudioProcessor::selectMatchVoice(int index)
+{
+    auto p = getActiveProfileCopy(0);
+    if (!applyVoiceToChannel(p, index, 0)) return false;
+    if (!isStereoMode()) savedMonoVoice_ = index;
+    return true;
+}
+
+void TubForgeAudioProcessor::setStereoMode(bool enabled)
+{
+    const bool wasStereo = isStereoMode();
+    if (auto* p = apvts.getParameter("stereoMode"))
+    {
+        p->beginChangeGesture();
+        p->setValueNotifyingHost(enabled ? 1.0f : 0.0f);
+        p->endChangeGesture();
+    }
+    if (enabled == wasStereo) return;
+
+    auto pL = getActiveProfileCopy(0);
+    if (enabled)
+    {
+        savedMonoVoice_ = pL.matchVoice;
+        if (!rightCustomized_)
+        {
+            if (pL.voiceCount == 3)
+            {
+                // Stereo mode on a 3-voice preset: Top = Left voice, Bottom = Right voice!
+                syncRightFromLeftParams();
+                applyVoiceToChannel(pL, 1, 0);
+                applyVoiceToChannel(pL, 2, 1);
+            }
+            else
+            {
+                // Single-voice or unmatched amp: duplicate Left onto Right so user can customize either side
+                {
+                    std::lock_guard<std::mutex> lock(profileMutex_);
+                    activeProfileR_ = activeProfile_;
+                }
+                syncRightFromLeftParams();
+                markProfileChanged(1);
+            }
+        }
+    }
+    else
+    {
+        // Returning to Mono: restore the user's Mono voice (Average / Left / Right) on channel 0
+        if (!rightCustomized_ && pL.voiceCount == 3)
+            applyVoiceToChannel(pL, juce::jlimit(0, 2, savedMonoVoice_), 0);
+    }
 }

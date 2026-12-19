@@ -143,9 +143,19 @@ public:
         return (_xgetbv(0) & 0x6) == 0x6;
     }
 
+    static bool cpuHasAvx2Fma() noexcept
+    {
+        if (!cpuHasAvx()) return false;
+        int r[4];
+        __cpuid(r, 1);
+        if ((r[2] & (1 << 12)) == 0) return false;       // FMA3
+        __cpuidex(r, 7, 0);
+        return (r[1] & (1 << 5)) != 0;                   // AVX2
+    }
+
     void setFastPath(bool on) noexcept { useFast_ = on && !fast_.empty(); }
     // false = SSE registers even on a processor with AVX (for checking the two against each other)
-    void setAvx(bool on) noexcept { useAvx_ = on && cpuHasAvx(); }
+    void setAvx(bool on) noexcept { useAvx_ = on && cpuHasAvx(); useAvx2_ = on && cpuHasAvx2Fma(); }
     bool usingAvx() const noexcept { return useFast_ && useAvx_; }
 
     void reset() noexcept
@@ -438,7 +448,9 @@ private:
         for (int i = 0; i < n; i += namkernel::kGroup)
         {
             const int count = std::min(namkernel::kGroup, n - i);
-            if (useAvx_)
+            if (useAvx2_)
+                namkernel::runGroupAvx2(refs, numArrays, x + i, y + i, count, headScale_);
+            else if (useAvx_)
                 namkernel::runGroupAvx(refs, numArrays, x + i, y + i, count, headScale_);
             else
                 namkernel::runGroup<namkernel::VecSse>(refs, numArrays, x + i, y + i, count, headScale_);
@@ -449,6 +461,7 @@ private:
     std::vector<namkernel::ArrayRef> refs_;
     bool useFast_ = false;
     bool useAvx_ = cpuHasAvx();
+    bool useAvx2_ = cpuHasAvx2Fma();
 
     struct LayerState
     {

@@ -104,6 +104,8 @@ public:
 
     void paint(juce::Graphics&) override;
     void resized() override;
+    std::function<void(int)> onViewHeightChanged;
+    int desiredViewHeight() const noexcept { return stereoShown_ ? 824 : 728; }
 
 private:
     void timerCallback() override;
@@ -130,6 +132,7 @@ private:
     juce::ComboBox targetModeBox_;                  // what the song is: auto detect, full mix, isolated amp track
     juce::ComboBox engineModeBox_;                  // Pro NAM + RoFormer, or the fast built-in matcher
     juce::ComboBox presetBox_, voiceBox_;
+    juce::TextButton stereoBtn_ { "Mono" };
     juce::StringArray presetNames_;
     int presetRefreshCountdown_ = 0;
 
@@ -155,7 +158,7 @@ private:
 
     SpectrumDisplayComponent spectrumDisplay_;
 
-    std::array<RigCard,7> blocks_;
+    std::array<RigCard,7> blocks_, blocksR_;
     std::array<RigCard,4> models_;
     std::array<juce::Slider,15> fxKnobs_;
     std::array<juce::Label,15> fxLabels_;
@@ -171,13 +174,18 @@ private:
     int calibrationError_=0;
     juce::TextButton swap_{"Move before reverb"}, remove_{"Remove"}, train_{"Train on my noise"};
     juce::Label section_, pageLabel_;
-    int block_=RigCard::Amp, page_=0, lastDrive_=2;
+    int block_=RigCard::Amp, page_=0, lastDrive_=2, lastDriveR_=2;
+    int editChannel_=0;
+    bool stereoShown_=false;
     bool matching_=false, libraryOpen_=false, hasLimit_=false, before_=false;
     juce::String ampName_, cabName_, embeddedDrive_;
+    juce::String ampNameR_, cabNameR_, embeddedDriveR_;
     juce::TextButton rematch_{"Rematch from source"};
     juce::Label driveNote_;
-    bool trained_=false;
-    void selectBlock(int);
+    bool trained_=false, trainedR_=false;
+    void selectBlock(int, int channel = -1);
+    void bindChannelControls(int channel);
+    int activeChannel() const noexcept { return stereoShown_ ? editChannel_ : 0; }
     void refreshRig();
     void chooseModel(int);
     void setParam(const juce::String&,float);
@@ -261,10 +269,12 @@ public:
     static constexpr int kViewW = 880, kViewH = 728;
     explicit TubForgeAudioProcessorEditor(TubForgeAudioProcessor&);
     void resized() override;
+    void updateViewHeight(int newH);
 
 private:
     TubForgeAudioProcessor& processor_;
     TubForgeMainView view_;
+    int viewH_ = kViewH;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TubForgeAudioProcessorEditor)
 };

@@ -58,6 +58,7 @@ struct VecSse
     static inline V add(V a, V b) noexcept { return _mm_add_ps(a, b); }
     static inline V sub(V a, V b) noexcept { return _mm_sub_ps(a, b); }
     static inline V mul(V a, V b) noexcept { return _mm_mul_ps(a, b); }
+    static inline V fmadd(V a, V b, V c) noexcept { return _mm_add_ps(_mm_mul_ps(a, b), c); }
     static inline V div(V a, V b) noexcept { return _mm_div_ps(a, b); }
     static inline V min(V a, V b) noexcept { return _mm_min_ps(a, b); }
     static inline V and_(V a, V b) noexcept { return _mm_and_ps(a, b); }
@@ -138,7 +139,7 @@ static inline void runArray(const ArrayRef& F, float (*layerIn)[kMaxCh], float (
             for (int m = 0; m < M; ++m)
             {
                 const V sc = Vec::set1(layerIn[m][ic]);
-                for (int v = 0; v < NV; ++v) h[m][v] = Vec::add(h[m][v], Vec::mul(Vec::load(w + W * v), sc));
+                for (int v = 0; v < NV; ++v) h[m][v] = Vec::fmadd(Vec::load(w + W * v), sc, h[m][v]);
             }
             w += CP;
         }
@@ -170,47 +171,120 @@ static inline void runArray(const ArrayRef& F, float (*layerIn)[kMaxCh], float (
         *ly.writePos = pos;
 
         // dilated convolution: bias + mix * x + sum over input channel, tap
-        V z[M][NV];
-        for (int m = 0; m < M; ++m)
-            for (int v = 0; v < NV; ++v) z[m][v] = Vec::add(Vec::load(ly.bias + W * v), Vec::mul(Vec::load(ly.mix + W * v), vx[m]));
-        const float* w = ly.wT;
-        for (int ic = 0; ic < C; ++ic)
+        // For wide networks (NV >= 5, e.g. 40-64 ch) with M > 1, tile output channels 2 registers at a time
+        // so all 2*M accumulators stay in YMM registers with zero spills while reusing every weight across M samples.
+        alignas(32) float act[M][kMaxCh];
+        if constexpr (M > 1 && NV >= 5)
         {
-            for (int ki = 0; ki < K; ++ki)
+            for (int v0 = 0; v0 < NV; v0 += 2)
+            {
+                const bool has2 = (v0 + 1) < NV;
+                V z0[M], z1[M];
+                for (int m = 0; m < M; ++m)
+                {
+                    z0[m] = Vec::add(Vec::load(ly.bias + W * v0), Vec::mul(Vec::load(ly.mix + W * v0), vx[m]));
+                    if (has2) z1[m] = Vec::add(Vec::load(ly.bias + W * (v0 + 1)), Vec::mul(Vec::load(ly.mix + W * (v0 + 1)), vx[m]));
+                }
+                const float* w = ly.wT + W * v0;
+                for (int ic = 0; ic < C; ++ic)
+                {
+                    for (int ki = 0; ki < K; ++ki)
+                    {
+                        const V w0 = Vec::load(w);
+                        const V w1 = has2 ? Vec::load(w + W) : Vec::zero();
+                        for (int m = 0; m < M; ++m)
+                        {
+                            const V sc = Vec::set1(taps[m][ki][ic]);
+                            z0[m] = Vec::fmadd(w0, sc, z0[m]);
+                            if (has2) z1[m] = Vec::fmadd(w1, sc, z1[m]);
+                        }
+                        w += CP;
+                    }
+                }
+                for (int m = 0; m < M; ++m)
+                {
+                    const V t0 = tanhV<Vec>(z0[m]);
+                    head[m][v0] = Vec::add(head[m][v0], t0);
+                    Vec::store(act[m] + W * v0, t0);
+                    if (has2)
+                    {
+                        const V t1 = tanhV<Vec>(z1[m]);
+                        head[m][v0 + 1] = Vec::add(head[m][v0 + 1], t1);
+                        Vec::store(act[m] + W * (v0 + 1), t1);
+                    }
+                }
+            }
+            for (int v0 = 0; v0 < NV; v0 += 2)
+            {
+                const bool has2 = (v0 + 1) < NV;
+                V r0[M], r1[M];
+                for (int m = 0; m < M; ++m)
+                {
+                    r0[m] = Vec::load(ly.b1 + W * v0);
+                    if (has2) r1[m] = Vec::load(ly.b1 + W * (v0 + 1));
+                }
+                const float* w1 = ly.w1T + W * v0;
+                for (int ic = 0; ic < C; ++ic)
+                {
+                    const V ww0 = Vec::load(w1);
+                    const V ww1 = has2 ? Vec::load(w1 + W) : Vec::zero();
+                    for (int m = 0; m < M; ++m)
+                    {
+                        const V sc = Vec::set1(act[m][ic]);
+                        r0[m] = Vec::fmadd(ww0, sc, r0[m]);
+                        if (has2) r1[m] = Vec::fmadd(ww1, sc, r1[m]);
+                    }
+                    w1 += CP;
+                }
+                for (int m = 0; m < M; ++m)
+                {
+                    h[m][v0] = Vec::add(h[m][v0], r0[m]);
+                    if (has2) h[m][v0 + 1] = Vec::add(h[m][v0 + 1], r1[m]);
+                }
+            }
+        }
+        else
+        {
+            V z[M][NV];
+            for (int m = 0; m < M; ++m)
+                for (int v = 0; v < NV; ++v) z[m][v] = Vec::add(Vec::load(ly.bias + W * v), Vec::mul(Vec::load(ly.mix + W * v), vx[m]));
+            const float* w = ly.wT;
+            for (int ic = 0; ic < C; ++ic)
+            {
+                for (int ki = 0; ki < K; ++ki)
+                {
+                    for (int m = 0; m < M; ++m)
+                    {
+                        const V sc = Vec::set1(taps[m][ki][ic]);
+                        for (int v = 0; v < NV; ++v) z[m][v] = Vec::fmadd(Vec::load(w + W * v), sc, z[m][v]);
+                    }
+                    w += CP;
+                }
+            }
+
+            for (int m = 0; m < M; ++m)
+                for (int v = 0; v < NV; ++v)
+                {
+                    const V t = tanhV<Vec>(z[m][v]);
+                    head[m][v] = Vec::add(head[m][v], t);
+                    Vec::store(act[m] + W * v, t);
+                }
+            V r[M][NV];
+            for (int m = 0; m < M; ++m)
+                for (int v = 0; v < NV; ++v) r[m][v] = Vec::load(ly.b1 + W * v);
+            const float* w1 = ly.w1T;
+            for (int ic = 0; ic < C; ++ic)
             {
                 for (int m = 0; m < M; ++m)
                 {
-                    const V sc = Vec::set1(taps[m][ki][ic]);
-                    for (int v = 0; v < NV; ++v) z[m][v] = Vec::add(z[m][v], Vec::mul(Vec::load(w + W * v), sc));
+                    const V sc = Vec::set1(act[m][ic]);
+                    for (int v = 0; v < NV; ++v) r[m][v] = Vec::fmadd(Vec::load(w1 + W * v), sc, r[m][v]);
                 }
-                w += CP;
+                w1 += CP;
             }
-        }
-
-        // activation: into the head sum, and through the 1x1 convolution back into the layer chain
-        alignas(32) float act[M][kMaxCh];
-        for (int m = 0; m < M; ++m)
-            for (int v = 0; v < NV; ++v)
-            {
-                const V t = tanhV<Vec>(z[m][v]);
-                head[m][v] = Vec::add(head[m][v], t);
-                Vec::store(act[m] + W * v, t);
-            }
-        V r[M][NV];
-        for (int m = 0; m < M; ++m)
-            for (int v = 0; v < NV; ++v) r[m][v] = Vec::load(ly.b1 + W * v);
-        const float* w1 = ly.w1T;
-        for (int ic = 0; ic < C; ++ic)
-        {
             for (int m = 0; m < M; ++m)
-            {
-                const V sc = Vec::set1(act[m][ic]);
-                for (int v = 0; v < NV; ++v) r[m][v] = Vec::add(r[m][v], Vec::mul(Vec::load(w1 + W * v), sc));
-            }
-            w1 += CP;
+                for (int v = 0; v < NV; ++v) h[m][v] = Vec::add(h[m][v], r[m][v]);
         }
-        for (int m = 0; m < M; ++m)
-            for (int v = 0; v < NV; ++v) h[m][v] = Vec::add(h[m][v], r[m][v]);
     }
 
     // head rechannel: bias + sum over channel (one output after the other; it is a small part of the work)
@@ -257,18 +331,18 @@ static inline void runGroup(const ArrayRef* arrays, int numArrays, const float* 
             case 2:  runArraySteps<Vec, 2, 4>(F, layerIn, hi, x, hOut, headOut, count); break;
             case 3:  runArraySteps<Vec, 3, 2>(F, layerIn, hi, x, hOut, headOut, count); break;
             case 4:  runArraySteps<Vec, 4, 2>(F, layerIn, hi, x, hOut, headOut, count); break;
-            case 5:  runArraySteps<Vec, 5, 1>(F, layerIn, hi, x, hOut, headOut, count); break;
-            case 6:  runArraySteps<Vec, 6, 1>(F, layerIn, hi, x, hOut, headOut, count); break;
-            case 7:  runArraySteps<Vec, 7, 1>(F, layerIn, hi, x, hOut, headOut, count); break;
-            case 8:  runArraySteps<Vec, 8, 1>(F, layerIn, hi, x, hOut, headOut, count); break;
-            case 9:  runArraySteps<Vec, 9, 1>(F, layerIn, hi, x, hOut, headOut, count); break;
-            case 10: runArraySteps<Vec, 10, 1>(F, layerIn, hi, x, hOut, headOut, count); break;
-            case 11: runArraySteps<Vec, 11, 1>(F, layerIn, hi, x, hOut, headOut, count); break;
-            case 12: runArraySteps<Vec, 12, 1>(F, layerIn, hi, x, hOut, headOut, count); break;
-            case 13: runArraySteps<Vec, 13, 1>(F, layerIn, hi, x, hOut, headOut, count); break;
-            case 14: runArraySteps<Vec, 14, 1>(F, layerIn, hi, x, hOut, headOut, count); break;
-            case 15: runArraySteps<Vec, 15, 1>(F, layerIn, hi, x, hOut, headOut, count); break;
-            default: runArraySteps<Vec, 16, 1>(F, layerIn, hi, x, hOut, headOut, count); break;
+            case 5:  runArraySteps<Vec, 5, 4>(F, layerIn, hi, x, hOut, headOut, count); break;
+            case 6:  runArraySteps<Vec, 6, 4>(F, layerIn, hi, x, hOut, headOut, count); break;
+            case 7:  runArraySteps<Vec, 7, 4>(F, layerIn, hi, x, hOut, headOut, count); break;
+            case 8:  runArraySteps<Vec, 8, 4>(F, layerIn, hi, x, hOut, headOut, count); break;
+            case 9:  runArraySteps<Vec, 9, 4>(F, layerIn, hi, x, hOut, headOut, count); break;
+            case 10: runArraySteps<Vec, 10, 4>(F, layerIn, hi, x, hOut, headOut, count); break;
+            case 11: runArraySteps<Vec, 11, 4>(F, layerIn, hi, x, hOut, headOut, count); break;
+            case 12: runArraySteps<Vec, 12, 4>(F, layerIn, hi, x, hOut, headOut, count); break;
+            case 13: runArraySteps<Vec, 13, 4>(F, layerIn, hi, x, hOut, headOut, count); break;
+            case 14: runArraySteps<Vec, 14, 4>(F, layerIn, hi, x, hOut, headOut, count); break;
+            case 15: runArraySteps<Vec, 15, 4>(F, layerIn, hi, x, hOut, headOut, count); break;
+            default: runArraySteps<Vec, 16, 4>(F, layerIn, hi, x, hOut, headOut, count); break;
         }
         float (*t)[kMaxCh] = layerIn; layerIn = hOut; hOut = t;
         t = headIn; headIn = headOut; headOut = t;
@@ -276,11 +350,12 @@ static inline void runGroup(const ArrayRef* arrays, int numArrays, const float* 
     for (int m = 0; m < count; ++m) y[m] = headIn[m][0] * headScale;
 }
 
-// The same on AVX registers (NamKernelAvx.cpp).  Only to be called on a processor that has AVX.
+// The same on AVX registers (NamKernelAvx.cpp) and AVX2+FMA3 (NamKernelAvx2.cpp).
 void runGroupAvx(const ArrayRef* arrays, int numArrays, const float* x, float* y, int count, float headScale) noexcept;
+void runGroupAvx2(const ArrayRef* arrays, int numArrays, const float* x, float* y, int count, float headScale) noexcept;
 
-// The cabinet filter's sum of rev[j] * win[j] over len taps (a multiple of 32) on AVX registers: the same 32 running
-// sums and the same order of adding them up as TubeAmpEngine's SSE loop, so the same result bit for bit.
+// The cabinet filter's sum of rev[j] * win[j] over len taps (a multiple of 32) on AVX / AVX2+FMA3 registers.
 float cabDotAvx(const float* rev, const float* win, int len) noexcept;
+float cabDotAvx2(const float* rev, const float* win, int len) noexcept;
 
 } // namespace tubforge::namkernel
