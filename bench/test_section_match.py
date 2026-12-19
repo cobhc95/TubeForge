@@ -46,3 +46,25 @@ class SectionMatchTest(unittest.TestCase):
         for i,j in pairs:
             b[j:j+4,13:17] = 10
         self.assertLess(sm.assess(a,b,pairs)["score"],sm.assess(a,b,[])["score"])
+
+    def test_stereo_average_pools_per_side_and_swap_invariant(self):
+        a = np.ones((160,21))
+        b_left = a.copy()
+        b_right = a.copy()
+        pairs_l = [(i,i) for i in range(0,150,15)]
+        pairs_r = [(i,i+2) for i in range(0,145,15)]
+        for _,j in pairs_r:
+            b_right[j:j+4,13:17] = 10
+        avg = 0.5*(b_left+b_right)
+        pooled = sm.assess(a, avg, [], side_targets=[(b_left, pairs_l), (b_right, pairs_r)])
+        swapped = sm.assess(a, avg, [], side_targets=[(b_right, pairs_r), (b_left, pairs_l)])
+        self.assertEqual(pooled["score"], swapped["score"])
+        self.assertEqual(pooled["notes"], len(pairs_l) + len(pairs_r))
+        # Left/Right swap invariance on voices()
+        x = self.x
+        y = signal.lfilter([.15],[1,-.85],x)
+        v_lr = self.fit(np.column_stack((x,y)))
+        v_rl = self.fit(np.column_stack((y,x)))
+        self.assertAlmostEqual(v_lr[0]["score"], v_rl[0]["score"], places=2)
+        self.assertAlmostEqual(v_lr[1]["score"], v_rl[2]["score"], places=2)
+        self.assertAlmostEqual(v_lr[2]["score"], v_rl[1]["score"], places=2)

@@ -61,7 +61,7 @@ def notes(di, target, sr, times):
     return pairs
 
 
-def assess(a,b,pairs):
+def assess(a,b,pairs,side_targets=None):
     ax,bx = windows(a),windows(b)
     if not ax.any() or not bx.any():
         return dict(score=0.,sections=0,notes=0)
@@ -72,19 +72,25 @@ def assess(a,b,pairs):
         if min(ax[sl].sum(),bx[sl].sum())<10:
             continue
         sections.append(float(differences(a[sl][ax[sl]].mean(0), b[sl][bx[sl]].mean(0))))
-    for i,j in pairs:
-        u,v = a[i:i+4],b[j:j+4]
-        if not ax[i] or not bx[j]:
-            continue
-        events.append(float(differences(u.mean(0),v.mean(0))))
-        envelope.append(abs(float(db(u[0,:-1].sum())-db(u[-1,:-1].sum())
-                                  -db(v[0,:-1].sum())+db(v[-1,:-1].sum()))))
+    # Score each side with its own alignments before pooling when evaluating stereo Average.
+    sources = side_targets if side_targets else [(b, pairs)]
+    note_sections = set()
+    for target_b, side_pairs in sources:
+        sbx = windows(target_b)
+        for i,j in side_pairs:
+            u,v = a[i:i+4],target_b[j:j+4]
+            if not ax[i] or not sbx[j]:
+                continue
+            events.append(float(differences(u.mean(0),v.mean(0))))
+            envelope.append(abs(float(db(u[0,:-1].sum())-db(u[-1,:-1].sum())
+                                      -db(v[0,:-1].sum())+db(v[-1,:-1].sum()))))
+            note_sections.add(i//80)
     def robust(values):
         return .7*np.mean(values)+.3*np.percentile(values,85)
     segment = robust(sections) if sections else overall
     error = .35*overall+.65*segment
     # A few coincidental hits do not establish a matched performance.
-    usable = len(events)>=5 and len({i//80 for i,j in pairs})>=2
+    usable = len(events)>=5 and len(note_sections)>=2
     if usable:
         error = .60*error + .32*robust(events) + .08*robust(envelope)
     return dict(score=round(float(100*np.exp(-error/12)),2), sections=len(sections),
@@ -133,16 +139,16 @@ def voices(di,wet,stem,sr,gains,cab=None):
     refs=[features(x,sr)[1] for x in channels]
     plots=[signal.welch(x,sr,nperseg=4096)[1] for x in channels]
     links=[notes(di,x,sr,times) for x in channels]
-    targets=[('Average',np.mean(refs,axis=0),np.mean(plots,axis=0),max(links,key=len))]
+    targets=[('Average',np.mean(refs,axis=0),np.mean(plots,axis=0),[],list(zip(refs,links)))]
     if len(refs)==2:
         diff=shape(refs[0].mean(0))[:-1]-shape(refs[1].mean(0))[:-1]
         if np.mean(abs(diff))>.15 or np.max(abs(diff))>.6:
-            targets.extend(zip(('Left','Right'),refs,plots,links))
+            targets.extend((name,r,pl,lk,None) for name,r,pl,lk in zip(('Left','Right'),refs,plots,links))
     results=[]
     base=np.array(gains,dtype=float)
     mat=eq_basis(F,sr)
     mat-=mat[:17].mean(0)
-    for name,b,power,pairs in targets:
+    for name,b,power,pairs,side_targets in targets:
         active=windows(b)
         if not active.any():
             continue
@@ -163,7 +169,7 @@ def voices(di,wet,stem,sr,gains,cab=None):
             settings=np.clip(np.round(base+amount*correction,1),-12,12)
             y=apply_post_eq(trial,sr,settings-base)
             data=features(y,sr)[1]
-            summary=assess(data,b,pairs)
+            summary=assess(data,b,pairs,side_targets=side_targets)
             grit=shape(data[windows(data)].mean(0))[-1]-shape(b[active].mean(0))[-1]
             cost=-summary['score']+max(0.,grit-.25)
             if cost<best_cost:
