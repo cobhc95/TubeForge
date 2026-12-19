@@ -671,7 +671,105 @@ public:
                 if (window_ != nullptr) window_->bar().showSettings();
             });
         }
+
+       #if JUCE_WINDOWS
+        juce::MessageManager::callAsync([this] {
+            if (window_ != nullptr) checkStandaloneRuntime();
+        });
+       #endif
     }
+
+   #if JUCE_WINDOWS
+    // When TubeForge.exe is launched standalone (e.g. from the portable ZIP) without an installed Python capture runtime,
+    // check for an offline TubeForge-Runtime-3.zip beside TubeForge.exe first, or offer to download & verify it from GitHub.
+    void checkStandaloneRuntime()
+    {
+        if (juce::SystemStats::getEnvironmentVariable("TUBFORGE_SKIP_RUNTIME_PROMPT", {}).isNotEmpty())
+            return;
+        const juce::String needRuntime = "3";
+        const juce::String runtimeZipName = "TubeForge-Runtime-3.zip";
+        const juce::String runtimeUrl = "https://github.com/cobhc95/TubeForge/releases/download/runtime-3/TubeForge-Runtime-3.zip";
+        const juce::String runtimeSha = "c24e17492f7e8dbee8057099a76b67c2e111ec44bccdf05d73adf88ce29f0134";
+
+        auto hasRuntime = [&](const juce::File& dir) {
+            if (!dir.getChildFile("python").getChildFile("python.exe").existsAsFile()) return false;
+            auto info = dir.getChildFile("runtime.json").loadFileAsString().removeCharacters(" \r\n\t");
+            return info.contains("\"runtime\":" + needRuntime);
+        };
+
+        const auto exeDir = juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory();
+        const auto localEngine = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+                                     .getParentDirectory().getChildFile("Local").getChildFile("TubeForge Engine");
+        const auto portableEngine = exeDir.getChildFile("TubeForge Engine");
+
+        if (hasRuntime(localEngine) || hasRuntime(portableEngine))
+            return;
+        // Only prompt when running alongside a packaged engine folder (or installed engine) that lacks runtime 3
+        const auto targetEngine = portableEngine.getChildFile("Tools").getChildFile("tubforge_engine.py").existsAsFile()
+                                      ? portableEngine
+                                      : (localEngine.getChildFile("Tools").getChildFile("tubforge_engine.py").existsAsFile()
+                                             ? localEngine
+                                             : juce::File());
+        if (!targetEngine.isDirectory())
+            return;
+
+        // Check for offline TubeForge-Runtime-3.zip (or browser "(1)" copy) beside TubeForge.exe
+        juce::File localZip = exeDir.getChildFile(runtimeZipName);
+        if (!localZip.existsAsFile())
+        {
+            for (const auto& f : exeDir.findChildFiles(juce::File::findFiles, false, "TubeForge-Runtime-3*.zip"))
+            {
+                const auto rest = f.getFileName().substring(juce::String("TubeForge-Runtime-3").length());
+                if (rest.isNotEmpty() && !(rest[0] >= '0' && rest[0] <= '9'))
+                {
+                    localZip = f;
+                    break;
+                }
+            }
+        }
+
+        const bool haveLocalZip = localZip.existsAsFile();
+        const juce::String title = "TubeForge capture runtime";
+        const juce::String body = haveLocalZip
+            ? "TubeForge found the offline runtime pack beside TubeForge.exe:\n" + localZip.getFileName()
+              + "\n\nInstall it now so Song Match and neural training are ready? (You can still play all stock amps without it.)"
+            : "The Python capture runtime (runtime 3, ~400 MB) is not installed yet. You can play all stock amps right away, "
+              "or download and verify runtime 3 from GitHub now for Song Match and neural training.\n\n"
+              "For offline setup, place " + runtimeZipName + " beside TubeForge.exe and relaunch.";
+
+        auto opts = juce::MessageBoxOptions::makeOptionsOkCancel(
+            juce::MessageBoxIconType::QuestionIcon, title, body,
+            haveLocalZip ? "Install offline runtime" : "Download runtime from GitHub", "Not now", window_.get());
+
+        juce::AlertWindow::showAsync(opts, [haveLocalZip, localZip, targetEngine, runtimeUrl, runtimeSha, runtimeZipName](int res) {
+            if (res != 1) return;
+            const auto setupPs = targetEngine.getChildFile("engine-setup.ps1");
+            const auto tmpZip = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile(runtimeZipName);
+            juce::String psCmd;
+            if (haveLocalZip)
+            {
+                psCmd = "& '" + setupPs.getFullPathName().replace("'", "''") + "' -EngineDir '"
+                      + targetEngine.getFullPathName().replace("'", "''") + "' -RuntimePack '"
+                      + localZip.getFullPathName().replace("'", "''") + "'";
+            }
+            else
+            {
+                psCmd = "$ErrorActionPreference='Stop'; "
+                        "$zip='" + tmpZip.getFullPathName().replace("'", "''") + "'; "
+                        "Write-Host 'Downloading " + runtimeZipName + " from GitHub...'; "
+                        "Invoke-WebRequest -Uri '" + runtimeUrl + "' -OutFile $zip; "
+                        "$h=(Get-FileHash $zip -Algorithm SHA256).Hash.ToLower(); "
+                        "if ($h -ne '" + runtimeSha + "') { Remove-Item $zip -Force; throw 'SHA-256 mismatch: ' + $h }; "
+                        "& '" + setupPs.getFullPathName().replace("'", "''") + "' -EngineDir '"
+                      + targetEngine.getFullPathName().replace("'", "''") + "' -RuntimePack $zip; "
+                        "Remove-Item $zip -Force -ErrorAction SilentlyContinue; "
+                        "Write-Host 'Done! You can close this window.'";
+            }
+            juce::ChildProcess proc;
+            proc.start(juce::StringArray { "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", psCmd });
+        });
+    }
+   #endif
 
     void shutdown() override
     {

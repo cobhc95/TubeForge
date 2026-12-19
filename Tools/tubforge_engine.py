@@ -167,13 +167,17 @@ def nam_device():
     if _NAM_DEVICE is None:
         _NAM_DEVICE = "cpu"
         if os.environ.get("TF_DEVICE", "auto").lower() != "cpu":
-            try:
-                import torch_directml
-                if torch_directml.is_available():
-                    _NAM_DEVICE = torch_directml.device()
-                    print(f"[Device] amp renders on GPU via DirectML: {torch_directml.device_name(torch_directml.default_device())}", flush=True)
-            except Exception:
-                _NAM_DEVICE = "cpu"
+            if torch.cuda.is_available():
+                _NAM_DEVICE = torch.device("cuda")
+                print(f"[Device] amp renders on GPU via CUDA: {torch.cuda.get_device_name(0)}", flush=True)
+            else:
+                try:
+                    import torch_directml
+                    if torch_directml.is_available():
+                        _NAM_DEVICE = torch_directml.device()
+                        print(f"[Device] amp renders on GPU via DirectML: {torch_directml.device_name(torch_directml.default_device())}", flush=True)
+                except Exception:
+                    _NAM_DEVICE = "cpu"
         if isinstance(_NAM_DEVICE, str):
             print("[Device] amp renders on CPU", flush=True)
     return _NAM_DEVICE
@@ -1583,8 +1587,8 @@ def main():
     parser.add_argument("--bank", choices=["core", "all"], default="core", help="all = also every other open-source NAM capture")
     parser.add_argument("--fizz-aware", type=float, default=0.0, help="Weight of the fizz detector in amp/drive selection (0 = off)")
     parser.add_argument("--finetune", type=int, default=0, help="Fine-tune steps of the chosen amp network toward the record (0 = off)")
-    parser.add_argument("--neural-match", type=int, default=350, help="Widened multi-snapshot neural album-matching steps (0 = off)")
-    parser.add_argument("--widen", default="32,32", help="Target WaveNet channel widths for neural album matching (e.g. 32,32)")
+    parser.add_argument("--neural-match", type=int, default=450, help="Widened multi-snapshot neural album-matching steps (0 = off)")
+    parser.add_argument("--widen", default="48,48", help="Target WaveNet channel widths for neural album matching (e.g. 48,48 or 64,32)")
     parser.add_argument("--match-amp", help="Restrict a song rematch to a named amp-only capture")
     parser.add_argument("--match-drive", type=int, choices=range(1,5), help="Fit a particular pedal instead of auto/bypass")
     parser.add_argument("--real-cab", action=argparse.BooleanOptionalAction, default=True, help="Search the licensed cabinet bank with each amp")
@@ -2051,31 +2055,51 @@ def main():
         try:
             import amp_neural_match as anm
             import section_match as sm_chk
-            chs = tuple(min(32, max(8, int(c))) for c in str(args.widen).split(","))
+            chs = tuple(min(64, max(8, int(c))) for c in str(args.widen).split(","))
             with open(win_amp["path"], "r", encoding="utf-8") as f_nam:
                 nj = json.load(f_nam)
             if not any(bool(lc.get("gated", False)) for lc in nj["config"]["layers"]):
                 pre_raw = run_nam_audio(win_amp["path"], di_gated, sr, **win_kw)
                 prov_ir, _ = solve_cab_ir(pre_raw, extract_active(pre_raw, sr, -42.0), tgt_act, sr)
                 dev_nm = nam_device()
+                if str(dev_nm) == "cpu":
+                    chs = tuple(min(32, c) for c in chs)
                 nm_steps = int(args.neural_match) if str(dev_nm) != "cpu" else min(120, int(args.neural_match))
-                emit_progress(92, f"Neural album matching {win_amp['name']} ({chs[0]}+{chs[-1]} ch, {nm_steps} steps)...")
+                emit_progress(91, f"Stage 1 neural match: {win_amp['name']} ({chs[0]}+{chs[-1]} ch, {nm_steps} steps)...")
                 stem_ref = channel_audio
-                nj_nm, nm_info = anm.neural_album_match(
+                s1_steps = max(80, int(nm_steps * 0.6))
+                s2_steps = max(60, nm_steps - s1_steps)
+                nj_s1, nm_info1 = anm.neural_album_match(
                     nj, di_gated, stem_ref, sr, win_in_db, win_hpf_hz, win_mid_db, prov_ir,
                     pedal_settings=None, train_mask=None, widen_channels=chs,
-                    steps=nm_steps, device=dev_nm, log=lambda m: print(m, flush=True),
+                    steps=s1_steps, device=dev_nm, log=lambda m: print(m, flush=True),
                 )
                 ft_dir = os.path.join(root_dir, "Models", ".finetuned"); os.makedirs(ft_dir, exist_ok=True)
+                s1_path = os.path.join(ft_dir, hashlib.sha256((win_amp["path"] + "s1" + str(time.time())).encode()).hexdigest()[:12] + ".nam")
+                with open(s1_path, "w", encoding="utf-8") as f_nm:
+                    json.dump(nj_s1, f_nm)
+                # Stage 2: re-solve cabinet & HF trim after Stage 1 neural amp, then run low-LR neural polish through it
+                raw_s1 = run_nam_audio(s1_path, di_gated, sr, **win_kw)
+                prov_ir2, _ = solve_cab_ir(raw_s1, extract_active(raw_s1, sr, -42.0), tgt_act, sr)
+                wet_s1 = fftconvolve(raw_s1, prov_ir2, mode="full")[:len(di_gated)].astype(np.float32)
+                prov_ir2 = finish_eq(prov_ir2, wet_s1, tgt[:len(wet_s1)], sr)
+                emit_progress(94, f"Stage 2 neural & EQ polish ({s2_steps} steps)...")
+                nj_nm, nm_info2 = anm.neural_album_match(
+                    nj, di_gated, stem_ref, sr, win_in_db, win_hpf_hz, win_mid_db, prov_ir2,
+                    pedal_settings=None, train_mask=None, widen_channels=chs, init_json=nj_s1,
+                    steps=s2_steps, lr=9.0e-5, seed=99, device=dev_nm, log=lambda m: print(m, flush=True),
+                )
+                nm_info = dict(nm_info2, stage1_steps=s1_steps, stage2_steps=s2_steps,
+                               seconds=round(nm_info1["seconds"] + nm_info2["seconds"], 1))
                 nm_path = os.path.join(ft_dir, hashlib.sha256((win_amp["path"] + str(time.time())).encode()).hexdigest()[:12] + ".nam")
                 with open(nm_path, "w", encoding="utf-8") as f_nm:
                     json.dump(nj_nm, f_nm)
                 # Guard: keep the widened neural network only if it improves or matches the baseline on the stereo stem
                 wet_b = fftconvolve(pre_raw, prov_ir, mode="full")[:len(di_gated)].astype(np.float32)
                 raw_n = run_nam_audio(nm_path, di_gated, sr, **win_kw)
-                wet_n = fftconvolve(raw_n, prov_ir, mode="full")[:len(di_gated)].astype(np.float32)
+                wet_n = fftconvolve(raw_n, prov_ir2, mode="full")[:len(di_gated)].astype(np.float32)
                 vb = sm_chk.voices(di_gated, wet_b, stem_ref, sr, [0.0] * 6, prov_ir)
-                vn = sm_chk.voices(di_gated, wet_n, stem_ref, sr, [0.0] * 6, prov_ir)
+                vn = sm_chk.voices(di_gated, wet_n, stem_ref, sr, [0.0] * 6, prov_ir2)
                 if vb and vn and vn[0]["score"] >= vb[0]["score"] - 0.1:
                     win_amp = dict(win_amp, path=nm_path)
                     clean_info = dict(kept=True, mode="neural_album_match", **nm_info)
@@ -2351,6 +2375,29 @@ def main():
         "targetSpectrumDb": compute_display_spec(tgt_act, sr),
         "matchedSpectrumDb": compute_display_spec(wet_act_final, sr),
     }
+    # Stage 3 fast post-neural rig polish (input micro-trim, pedal tone, cabinet low/high cuts)
+    if neural_done and channel_audio is not None:
+        try:
+            import amp_neural_match as anm
+            emit_progress(96, "Stage 3 rig polish (input, pedal tone, cabinet high/low cut)...")
+            p_curr = (int(preset.get("rigDrive", 0)), float(preset.get("pedalGain", 0.35)),
+                      float(preset.get("pedalTone", 0.50)), float(preset.get("pedalLevel", 0.50)))
+            s3 = anm.polish_rig_controls(
+                win_amp["path"], raw_performance, channel_audio, mix_audio if is_full_mix else None, sr,
+                np.asarray(preset["cabIr"], dtype=np.float32),
+                float(preset["namInputGainDb"]), float(preset["namPreHpfHz"]), float(preset["namPreMidDb"]),
+                pedal_settings=p_curr, log=lambda m: print(m, flush=True),
+            )
+            preset["namInputGainDb"] = float(s3["in_db"])
+            preset["rigDrive"], preset["pedalGain"], preset["pedalTone"], preset["pedalLevel"] = s3["pedal"]
+            if s3["cab_low"] > 20.5:
+                preset["cabLow"] = float(s3["cab_low"])
+            if s3["cab_high"] < 19950.0:
+                preset["cabHigh"] = float(s3["cab_high"])
+            wet_polished = s3["wet"]
+        except Exception as e:
+            print(f"[Stage 3 Polish] skipped ({e})", flush=True)
+
     from section_match import attach
     emit_progress(98, "Checking sections, note attacks and stereo guitar tones...")
     wet_polished = attach(preset, raw_performance, wet_polished, channel_audio, sr)

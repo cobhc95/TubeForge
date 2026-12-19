@@ -80,7 +80,7 @@ public:
         for (size_t a = 0; a < nw.layerConfigs.size(); ++a)
         {
             const auto& lc = nw.layerConfigs[a];
-            if (lc.channels <= 0 || lc.channels > 32 || lc.inputSize > 32 || lc.headSize > 32 || lc.kernelSize > 7)
+            if (lc.channels <= 0 || lc.channels > 64 || lc.inputSize > 64 || lc.headSize > 64 || lc.kernelSize > 7)
                 return false;
 
             auto& arr = arrays_[a];
@@ -196,13 +196,13 @@ public:
             runFast(&xIn, &y, 1);
             return y;
         }
-        float layerIn[32] {};
-        float headBuf[32] {};
-        float h[32] {};
-        float hNext[32] {};
-        float headAccum[32] {};
-        float zRaw[64] {};
-        float zAct[32] {};
+        float layerIn[64] {};
+        float headBuf[64] {};
+        float h[64] {};
+        float hNext[64] {};
+        float headAccum[64] {};
+        float zRaw[128] {};
+        float zAct[64] {};
 
         layerIn[0] = xIn;
         bool hasHeadIn = false;

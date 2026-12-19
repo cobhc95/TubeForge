@@ -1,5 +1,13 @@
 # TubeForge changelog
 
+## 0.2.2
+
+- Expand the native C++ AVX WaveNet engine from 32 to 64 channels per layer array with zero extra latency, enabling high-capacity widened neural amp models (up to 64+64 channels) to run in real time.
+- Add the general multi-snapshot, multi-resolution neural album matcher (`Tools/amp_neural_match.py`) to the capture engine: widens the selected stock amp-only NAM via exact function-preserving expansion and trains across stratified time-aligned snapshots of both stereo guitar channels (pick-attack 512-pt, body 2048-pt, harmonic 4096-pt, envelope dynamics, 4-band harmonicity and inter-harmonic fizz suppression) jointly with multi-level playability and silence gating, with automatic rollback protection.
+- Pool per-side stereo attack alignments independently before averaging in `Tools/section_match.py`, preserving Left/Right swap invariance.
+- Update the *Waking the Demon* stock preset using the widened multi-snapshot neural engine (`EVH 5150 III Red` + `BG412S 14` + light Boost), cutting note-body fizz and improving both stereo match scores and upper-mid harmonic clarity.
+- Release a portable `TubeForge-Standalone.zip` alongside `TubeForge-Setup.exe` and `TubeForge-Runtime-3.zip` in GitHub Actions, and check for local or GitHub Runtime 3 on standalone launch when the capture runtime is not installed yet.
+
 ## 0.2.1
 
 - Calibrate the input with five seconds of hard strums. Stock presets use a conservative, adjustable target. The correction stays fixed during play, never adds gain and cuts by at most 6 dB. Manual IN and OUT controls stay visible on the pedalboard.

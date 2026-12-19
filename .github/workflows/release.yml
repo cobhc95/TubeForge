@@ -84,20 +84,21 @@ jobs:
           if (-not $body) { throw "Add a ## $v section to CHANGELOG.md before publishing." }
           $notes = $top + @(
             '## Download', '',
-            "Close your DAW and TubeForge, then run **TubeForge-Setup.exe**. Choose the standalone app, both VST3 plugins or all three. Setup includes the capture engine, amps, cabinet responses and presets.", '',
-            "**Offline installation** — Keep [TubeForge-Runtime-$n.zip]($runtimeUrl) beside Setup. Leave it zipped.", '',
+            "Close your DAW and TubeForge, then run **TubeForge-Setup.exe** (choose the standalone app, both VST3 plugins or all three), or extract **TubeForge-Standalone.zip** to run the portable standalone app directly. Both include the capture engine, amps, cabinet responses and presets.", '',
+            "**Offline installation** — Keep [TubeForge-Runtime-$n.zip]($runtimeUrl) beside Setup or beside TubeForge.exe. Leave it zipped.", '',
             '## What''s new', ''
           ) + $body
           $notes -join "`n" | Set-Content -Encoding utf8 notes.md
-          # Keep one stable installer URL across releases.
+          # Keep stable download URLs across releases.
           Move-Item "dist/TubeForge-$v-Setup.exe" dist/TubeForge-Setup.exe
+          Move-Item "dist/TubeForge-$v-Standalone.zip" dist/TubeForge-Standalone.zip
           # the runtime pack too (from its own release), for offline installations
           gh release download "runtime-$n" --pattern "TubeForge-Runtime-$n.zip" --dir dist
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $zip = "dist/TubeForge-Runtime-$n.zip"
           $hash = (Select-String -Path installer/TubeForge.iss -Pattern '^#define RuntimeSHA256 "([0-9a-f]{64})"').Matches[0].Groups[1].Value
           if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $hash) { throw 'Runtime differs from the installer checksum' }
-          # Stage both files in a draft. A failed upload must not replace latest.
+          # Stage all three files in a draft. A failed upload must not replace latest.
           $tag = $env:GITHUB_REF_NAME
           $draft = gh release view $tag --json isDraft --jq .isDraft 2>$null
           if ($LASTEXITCODE) {
@@ -109,5 +110,7 @@ jobs:
           gh release upload $tag $zip --clobber
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           gh release upload $tag dist/TubeForge-Setup.exe --clobber
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          gh release upload $tag dist/TubeForge-Standalone.zip --clobber
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           gh release edit $tag --draft=false --latest

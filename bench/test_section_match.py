@@ -75,9 +75,9 @@ class SectionMatchTest(unittest.TestCase):
         from Tools import amp_neural_match as anm, tubforge_engine as te
         nam_path = next((Path(__file__).resolve().parents[1] / "Captures" / "Amps").glob("*.nam"))
         nam_orig = json.loads(nam_path.read_text(encoding="utf-8"))
-        wide = anm.widen_nam(nam_orig, new_channels=(32, 32), seed=0)
-        self.assertEqual([lc["channels"] for lc in wide["config"]["layers"]], [32, 32])
-        self.assertGreater(len(wide["weights"]), len(nam_orig["weights"]) * 3)
+        wide = anm.widen_nam(nam_orig, new_channels=(48, 48), seed=0)
+        self.assertEqual([lc["channels"] for lc in wide["config"]["layers"]], [48, 48])
+        self.assertGreater(len(wide["weights"]), len(nam_orig["weights"]) * 10)
         x = torch.from_numpy(self.x[:4096].reshape(1, 1, -1))
         y0 = te.OfficialNamWaveNet(nam_orig).float()(x).detach().numpy()
         y1 = te.OfficialNamWaveNet(wide).float()(x).detach().numpy()

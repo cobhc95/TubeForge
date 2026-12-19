@@ -55,6 +55,18 @@ Copy-Item (Join-Path $root "installer\runtime-version.txt"), (Join-Path $root "i
 $runtime = (Get-Content (Join-Path $root "installer\runtime-version.txt") -Raw).Trim()
 & $iscc /Q "/DAppVersion=$Version" "/DRuntime=$runtime" "/DStageDir=$stage" "/DOutputDir=$dist" (Join-Path $root "installer\TubeForge.iss")
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed (exit code $LASTEXITCODE)" }
+
+# ---- portable standalone ZIP (TubeForge.exe + TubeForge Engine: uses local Runtime ZIP beside it or offers GitHub download)
+$standaloneStage = Join-Path $dist "standalone-stage"
+Remove-Item -Recurse -Force $standaloneStage -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force $standaloneStage | Out-Null
+Copy-Item (Join-Path $stage "TubeForge.exe") $standaloneStage
+Copy-Item $engine $standaloneStage -Recurse
+$standaloneZip = Join-Path $dist "TubeForge-$Version-Standalone.zip"
+Remove-Item -Force $standaloneZip -ErrorAction SilentlyContinue
+Compress-Archive -Path (Join-Path $standaloneStage "*") -DestinationPath $standaloneZip -CompressionLevel Optimal
+Remove-Item -Recurse -Force $standaloneStage
+
 Remove-Item -Recurse -Force $stage
 
 $runtimePack = Join-Path $root "dist-runtime\TubeForge-Runtime-$runtime.zip"

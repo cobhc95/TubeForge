@@ -29,12 +29,12 @@ NOISE_DB = 10.0 * math.log10(math.e) * 0.5772156649
 HARM_BANDS = [(1250.0, 2500.0), (2500.0, 4500.0), (4500.0, 6000.0), (6000.0, 8000.0)]
 
 
-def widen_nam(nam_json: dict, new_channels=(32, 32), seed: int = 0, init_scale: float = 0.015) -> dict:
-    """Exact function-preserving WaveNet widening (compatible with OfficialNamEngine AVX up to 32 ch).
+def widen_nam(nam_json: dict, new_channels=(48, 48), seed: int = 0, init_scale: float = 0.015) -> dict:
+    """Exact function-preserving WaveNet widening (compatible with OfficialNamEngine AVX up to 64 ch).
 
     Existing channels carry the exact stock NAM weights; newly added channels receive small
     random input/conv weights and zero output projections into existing channels/heads so
-    step-0 output is bit-exact with the original NAM while providing 4x-6.5x capacity.
+    step-0 output is bit-exact with the original NAM while providing up to 14x-24x capacity.
     """
     import tubforge_engine as te
     rng = np.random.default_rng(seed)
@@ -42,14 +42,14 @@ def widen_nam(nam_json: dict, new_channels=(32, 32), seed: int = 0, init_scale: 
     cfg = copy.deepcopy(nam_json["config"])
     layers_cfg = cfg["layers"]
     if len(layers_cfg) != len(new_channels):
-        new_channels = tuple(min(32, max(lc["channels"], new_channels[min(i, len(new_channels) - 1)]))
+        new_channels = tuple(min(64, max(lc["channels"], new_channels[min(i, len(new_channels) - 1)]))
                              for i, lc in enumerate(layers_cfg))
     weights_out = []
     prev_out_ch = layers_cfg[0]["input_size"]
 
     for idx, (arr, lc, c_new) in enumerate(zip(old_model.layer_arrays, layers_cfg, new_channels)):
         c_old = lc["channels"]
-        c_new = int(min(32, max(c_old, c_new)))
+        c_new = int(min(64, max(c_old, c_new)))
         ic_old = lc["input_size"]
         ic_new = prev_out_ch
         cc = lc["condition_size"]
@@ -59,7 +59,7 @@ def widen_nam(nam_json: dict, new_channels=(32, 32), seed: int = 0, init_scale: 
         if gated:
             raise ValueError("widen_nam requires non-gated WaveNet for C++ AVX fast path")
         hs_old = lc["head_size"]
-        hs_new = int(min(32, max(hs_old, new_channels[idx + 1]))) if idx + 1 < len(layers_cfg) else hs_old
+        hs_new = int(min(64, max(hs_old, new_channels[idx + 1]))) if idx + 1 < len(layers_cfg) else hs_old
 
         # 1. rechannel: (c_new, ic_new, 1)
         w_rech = np.zeros((c_new, ic_new, 1), dtype=np.float32)
@@ -190,20 +190,21 @@ def neural_album_match(
     cab_ir: np.ndarray,
     pedal_settings=None,
     train_mask=None,
-    widen_channels=(32, 32),
+    widen_channels=(48, 48),
     steps: int = 500,
-    lr: float = 2.5e-4,
+    lr: float = 2.0e-4,
     batch: int = 4,
     crop_s: float = 1.0,
     album_w: float = 1.0,
     mr_w: float = 1.0,
-    env_w: float = 0.6,
-    harm_w: float = 0.8,
-    grit_w: float = 0.45,
-    teacher_w: float = 0.45,
+    env_w: float = 0.7,
+    harm_w: float = 0.85,
+    grit_w: float = 0.5,
+    teacher_w: float = 0.40,
     sens_w: float = 1.2,
-    gate_w: float = 3.0,
-    reg_w: float = 0.015,
+    gate_w: float = 3.2,
+    reg_w: float = 0.012,
+    init_json=None,
     seed: int = 42,
     device=None,
     log=print,
@@ -281,8 +282,8 @@ def neural_album_match(
     log(f"[NeuralMatch] Widening { [lc['channels'] for lc in nam_json['config']['layers']] } -> {list(widen_channels)}, "
         f"aligned_tracks={len(snap_pools)}, max_cov={total_cov*100:.1f}%")
 
-    # 3. Create frozen teacher (original stock NAM) and widened trainable student
-    wide_json = widen_nam(nam_json, new_channels=widen_channels, seed=seed)
+    # 3. Create frozen teacher (original stock NAM) and widened trainable student (or continue from init_json)
+    wide_json = copy.deepcopy(init_json) if init_json is not None else widen_nam(nam_json, new_channels=widen_channels, seed=seed)
     teacher = te.OfficialNamWaveNet(nam_json).float()
     student = te.OfficialNamWaveNet(wide_json).float()
     dev = device if device is not None else "cpu"
@@ -309,9 +310,10 @@ def neural_album_match(
     cab_t = torch.from_numpy(cab_mr).flip(0).view(1, 1, -1).to(dev)
     C = cab_t.shape[-1]
 
-    # Multi-resolution STFT filterbanks (CPU for DirectML compatibility)
+    # 4-resolution STFT filterbanks (CPU for DirectML compatibility)
     mr_specs = [
-        (512,  128, _mel_fb(512,  nsr, n_mels=40, fmin=100.0, fmax=8000.0)),   # Transient / pick attack
+        (256,   64, _mel_fb(256,  nsr, n_mels=28, fmin=120.0, fmax=8000.0)),   # Sharp pick-attack snap
+        (512,  128, _mel_fb(512,  nsr, n_mels=40, fmin=100.0, fmax=8000.0)),   # Transient / chug punch
         (2048, 512, _mel_fb(2048, nsr, n_mels=64, fmin=80.0,  fmax=8000.0)),   # Note body / midrange
         (4096, 1024, _mel_fb(4096, nsr, n_mels=80, fmin=70.0, fmax=8000.0)),   # Chord harmonics / low end
     ]
@@ -351,7 +353,7 @@ def neural_album_match(
     st_ch = st_ref[:, 0] if sr == nsr else resample_poly(st_ref[:, 0].astype(np.float64), nsr // g_sr, sr // g_sr).astype(np.float32)
     with torch.no_grad():
         P_tgt_all = _stft_pow(torch.from_numpy(st_ch[:n_mr]).unsqueeze(0), 2048, 512)
-        M_tgt_all = 10.0 * torch.log10(torch.einsum("mf,bft->bmt", mr_specs[1][2], P_tgt_all) + 1e-9)[0]
+        M_tgt_all = 10.0 * torch.log10(torch.einsum("mf,bft->bmt", mr_specs[2][2], P_tgt_all) + 1e-9)[0]
         keep_t = M_tgt_all.mean(0) > M_tgt_all.mean(0).max() - 28.0
         M_tgt_q = torch.quantile(M_tgt_all[:, keep_t], torch.tensor([0.25, 0.50, 0.75]), dim=1)
         M_tgt_q = M_tgt_q - M_tgt_q.mean(dim=1, keepdim=True)
@@ -378,6 +380,10 @@ def neural_album_match(
                 yb_list.append(al_t[s:s + L])
                 mb_list.append(mk_t[s:s + L])
             xb = torch.stack(xb_list).unsqueeze(1).to(dev)
+            # Teach the widened WaveNet to keep clean album tone & low fizz across weaker (-4 dB) and hotter (+4 dB) pickups
+            if rng.random() < 0.35:
+                jit = torch.from_numpy((10.0 ** (rng.uniform(-4.0, 4.0, size=(batch, 1, 1)) / 20.0)).astype(np.float32)).to(dev)
+                xb = xb * jit
             yb = torch.stack(yb_list)  # CPU
             mb = torch.stack(mb_list)  # CPU, per-sample alignment confidence [0..1]
 
@@ -391,9 +397,9 @@ def neural_album_match(
             g_match = (y_pow / (w_pow + 1e-9)).sqrt().detach()
             wet_m = wet_s * g_match
 
-            # 1. Multi-resolution STFT log-mel loss (512 transient, 2048 body, 4096 harmonic), MASKED to aligned frames!
+            # 1. 4-resolution STFT log-mel loss (256 snap, 512 transient, 2048 body, 4096 harmonic), MASKED to aligned frames!
             mr_loss = torch.zeros(())
-            for (n_fft, hop, fb), w_res in zip(mr_specs, (0.30, 0.40, 0.30)):
+            for (n_fft, hop, fb), w_res in zip(mr_specs, (0.15, 0.25, 0.35, 0.25)):
                 Pw = _stft_pow(wet_m, n_fft, hop)
                 Py = _stft_pow(yb, n_fft, hop)
                 # Downsample alignment mask to STFT frames (frame is valid only if >=80% aligned)
@@ -486,7 +492,7 @@ def neural_album_match(
         # Free-play multi-quantile distribution match (strong when unaligned, light anchor when aligned)
         if not has_aligned or step % 4 == 0:
             Pw_q = _stft_pow(yc_st.to("cpu"), 2048, 512)
-            Mw_q = 10.0 * torch.log10(torch.einsum("mf,bft->bmt", mr_specs[1][2], Pw_q) + 1e-9)
+            Mw_q = 10.0 * torch.log10(torch.einsum("mf,bft->bmt", mr_specs[2][2], Pw_q) + 1e-9)
             Mw_flat = Mw_q.permute(1, 0, 2).reshape(Mw_q.shape[1], -1)
             q_w = torch.quantile(Mw_flat, torch.tensor([0.25, 0.50, 0.75]), dim=1)
             q_w = q_w - q_w.mean(dim=1, keepdim=True)
@@ -519,4 +525,131 @@ def neural_album_match(
         aligned_tracks=len(snap_pools),
         album_first=float(np.mean([h[0] for h in hist[:20]])),
         album_last=float(np.mean([h[0] for h in hist[-20:]])),
+    )
+
+
+def apply_cab_cuts(y: np.ndarray, sr: int, low_hz: float = 20.0, high_hz: float = 20000.0) -> np.ndarray:
+    """Mirror Source/dsp/RigEffects.h cabLow / cabHigh biquads (2nd-order Butterworth Q=0.7071)."""
+    from scipy.signal import sosfilt
+    out = np.asarray(y, dtype=np.float64)
+    if low_hz > 20.5:
+        w0 = 2.0 * math.pi * min(0.45 * sr, max(10.0, low_hz)) / sr
+        c, s = math.cos(w0), math.sin(w0)
+        a = s / (2.0 * 0.7071)
+        a0 = 1.0 + a
+        sos = np.array([[(1.0 + c) * 0.5 / a0, -(1.0 + c) / a0, (1.0 + c) * 0.5 / a0, 1.0, -2.0 * c / a0, (1.0 - a) / a0]])
+        out = sosfilt(sos, out)
+    if high_hz < 19950.0:
+        w0 = 2.0 * math.pi * min(0.46 * sr, max(20.0, high_hz)) / sr
+        c, s = math.cos(w0), math.sin(w0)
+        a = s / (2.0 * 0.7071)
+        a0 = 1.0 + a
+        sos = np.array([[(1.0 - c) * 0.5 / a0, (1.0 - c) / a0, (1.0 - c) * 0.5 / a0, 1.0, -2.0 * c / a0, (1.0 - a) / a0]])
+        out = sosfilt(sos, out)
+    return out.astype(np.float32)
+
+
+def polish_rig_controls(
+    nam_path: str,
+    di_raw: np.ndarray,
+    stem: np.ndarray,
+    song: np.ndarray,
+    sr: int,
+    cab_ir: np.ndarray,
+    in_db: float,
+    hpf_hz: float,
+    mid_db: float,
+    pedal_settings=(0, 0.35, 0.50, 0.50),
+    log=print,
+):
+    """Stage 3 fast post-neural rig polish (general, ~10 s, zero extra backprop).
+
+    Auditions fine input gain micro-trim (+-2 dB), pedal tone tweak (if pedal active),
+    and real-time cabinet low-cut / high-cut (cabLow / cabHigh) around the trained neural amp,
+    scoring against BOTH the stereo stem (per-side aligned section_match + grit floor) AND
+    guitar-dominant regions of the stereo mix. Keeps changes only when they clearly improve.
+    """
+    import tubforge_engine as te
+    import rig_bank as rb
+    import section_match as sm
+    from scipy.signal import fftconvolve
+
+    n = min(len(di_raw), len(stem))
+    di_raw = np.asarray(di_raw[:n], dtype=np.float32)
+    ch_arr = np.asarray(stem[:n], dtype=np.float32).reshape(n, -1)[:, :2]
+    times, fl = sm.features(ch_arr[:, 0], sr)
+    refs = [fl]
+    links = [sm.notes(di_raw, ch_arr[:, 0], sr, times)]
+    if ch_arr.shape[1] == 2 and float(np.mean(ch_arr[:, 1] ** 2)) > float(np.mean(ch_arr[:, 0] ** 2)) * 0.01:
+        _, fr = sm.features(ch_arr[:, 1], sr)
+        refs.append(fr)
+        links.append(sm.notes(di_raw, ch_arr[:, 1], sr, times))
+    favg = np.mean(refs, axis=0)
+    side_targets = list(zip(refs, links))
+    tgt_grit = float(sm.shape(favg[sm.windows(favg)].mean(0))[-1])
+
+    song_arr = np.asarray(song[:n], dtype=np.float32).reshape(n, -1)[:, :2] if song is not None else None
+
+    def score_wet(wet):
+        _, fw = sm.features(wet, sr)
+        s = sm.assess(fw, favg, [], side_targets=side_targets)
+        grit = float(sm.shape(fw[sm.windows(fw)].mean(0))[-1])
+        grit_pen = max(0.0, grit - tgt_grit - 0.15) * 1.2
+        mix_pen = 0.0
+        if song_arr is not None:
+            try:
+                m_err = rb.record_error(wet, ch_arr[:, 0], song_arr[:, 0], sr)["mixError"]
+                mix_pen = 0.6 * m_err
+            except Exception:
+                pass
+        return float(s["score"] - grit_pen - mix_pen), float(s["score"]), round(grit - tgt_grit, 2)
+
+    def render_amp(in_val, p_set):
+        x = rb.pedal(di_raw, sr, *p_set) if p_set[0] else di_raw
+        amp = te.run_nam_audio(nam_path, x, sr, input_gain_db=in_val,
+                               pre_hpf_hz=hpf_hz, pre_mid_db=mid_db, pre_mid_hz=1100.0)
+        return fftconvolve(amp, cab_ir, mode="full")[:n].astype(np.float32)
+
+    # Baseline before Stage 3
+    best_in = float(in_db)
+    best_pedal = tuple(pedal_settings)
+    best_lo, best_hi = 20.0, 20000.0
+    best_wet = render_amp(best_in, best_pedal)
+    base_obj, base_sc, base_grit = score_wet(best_wet)
+    best_obj, best_sc, best_grit = base_obj, base_sc, base_grit
+
+    # 1. Input gain micro-trim (+-2 dB)
+    for delta in (-2.0, -1.0, 1.0, 2.0):
+        cand_in = round(in_db + delta, 2)
+        w = render_amp(cand_in, best_pedal)
+        obj, sc, gr = score_wet(w)
+        if obj > best_obj + 0.08:
+            best_obj, best_sc, best_grit, best_in, best_wet = obj, sc, gr, cand_in, w
+
+    # 2. Pedal tone micro-trim (only if a drive pedal is active)
+    if best_pedal[0] > 0:
+        for t_delta in (-0.15, -0.08, 0.08, 0.15):
+            new_tone = round(max(0.0, min(1.0, best_pedal[2] + t_delta)), 2)
+            cand_p = (best_pedal[0], best_pedal[1], new_tone, best_pedal[3])
+            if cand_p == best_pedal:
+                continue
+            w = render_amp(best_in, cand_p)
+            obj, sc, gr = score_wet(w)
+            if obj > best_obj + 0.08:
+                best_obj, best_sc, best_grit, best_pedal, best_wet = obj, sc, gr, cand_p, w
+
+    # 3. Cabinet low-cut & high-cut sweep (real-time RigEffects.h biquads)
+    wet_amp_cab = best_wet
+    for lo_hz in (20.0, 70.0, 95.0):
+        for hi_hz in (20000.0, 11000.0, 8500.0, 7000.0, 6000.0):
+            w = apply_cab_cuts(wet_amp_cab, sr, lo_hz, hi_hz)
+            obj, sc, gr = score_wet(w)
+            if obj > best_obj + 0.06:
+                best_obj, best_sc, best_grit, best_lo, best_hi, best_wet = obj, sc, gr, lo_hz, hi_hz, w
+
+    log(f"[Stage 3 Polish] in={in_db:+.1f}->{best_in:+.1f} dB, pedal={pedal_settings}->{best_pedal}, "
+        f"cabLow={best_lo:.0f} Hz, cabHigh={best_hi:.0f} Hz | score {base_sc:.2f}->{best_sc:.2f} (grit {base_grit:+.2f}->{best_grit:+.2f})")
+    return dict(
+        in_db=best_in, pedal=best_pedal, cab_low=best_lo, cab_high=best_hi,
+        wet=best_wet, base_score=base_sc, polished_score=best_sc,
     )

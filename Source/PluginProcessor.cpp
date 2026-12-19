@@ -2491,7 +2491,7 @@ bool TubForgeAudioProcessor::loadProfileFromFile(const juce::File& file)
             if (auto* q=apvts.getParameter(id))
             {
                 const auto value=parsed[id];
-                const bool fitted=(i<4 || (i>=8 && i<=13)) && (value.isDouble() || value.isInt() || value.isInt64());
+                const bool fitted=(i<6 || (i>=8 && i<=13)) && (value.isDouble() || value.isInt() || value.isInt64());
                 q->setValueNotifyingHost(fitted ? q->convertTo0to1(float(value)) : q->getDefaultValue());
             }
         }

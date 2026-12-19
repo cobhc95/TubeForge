@@ -21,7 +21,7 @@
 namespace tubforge::namkernel
 {
 
-constexpr int kMaxCh = 32;       // channels per layer array (after padding)
+constexpr int kMaxCh = 64;       // channels per layer array (after padding)
 constexpr int kGroup = 8;        // samples handed over together
 
 // One dilated layer: its history ring and weights.  Per-channel rows are cp floats long (padded with zeros).
@@ -260,7 +260,15 @@ static inline void runGroup(const ArrayRef* arrays, int numArrays, const float* 
             case 5:  runArraySteps<Vec, 5, 1>(F, layerIn, hi, x, hOut, headOut, count); break;
             case 6:  runArraySteps<Vec, 6, 1>(F, layerIn, hi, x, hOut, headOut, count); break;
             case 7:  runArraySteps<Vec, 7, 1>(F, layerIn, hi, x, hOut, headOut, count); break;
-            default: runArraySteps<Vec, 8, 1>(F, layerIn, hi, x, hOut, headOut, count); break;
+            case 8:  runArraySteps<Vec, 8, 1>(F, layerIn, hi, x, hOut, headOut, count); break;
+            case 9:  runArraySteps<Vec, 9, 1>(F, layerIn, hi, x, hOut, headOut, count); break;
+            case 10: runArraySteps<Vec, 10, 1>(F, layerIn, hi, x, hOut, headOut, count); break;
+            case 11: runArraySteps<Vec, 11, 1>(F, layerIn, hi, x, hOut, headOut, count); break;
+            case 12: runArraySteps<Vec, 12, 1>(F, layerIn, hi, x, hOut, headOut, count); break;
+            case 13: runArraySteps<Vec, 13, 1>(F, layerIn, hi, x, hOut, headOut, count); break;
+            case 14: runArraySteps<Vec, 14, 1>(F, layerIn, hi, x, hOut, headOut, count); break;
+            case 15: runArraySteps<Vec, 15, 1>(F, layerIn, hi, x, hOut, headOut, count); break;
+            default: runArraySteps<Vec, 16, 1>(F, layerIn, hi, x, hOut, headOut, count); break;
         }
         float (*t)[kMaxCh] = layerIn; layerIn = hOut; hOut = t;
         t = headIn; headIn = headOut; headOut = t;
