@@ -21,6 +21,9 @@
 
 ![TubeForge window](docs/screenshots/window.png)
 
+> 🎧 **Live Play-Along Demo:** [**Watch on YouTube — *The Darkest Nights* (As I Lay Dying) play-along**](https://youtu.be/adNxwfk5qS4)  
+> *Casual live play-through using TubeForge 0.2.5 (guitar on the Left channel vs the album on the Right) — please excuse a few playing mistakes here and there!*
+
 ## 🔥 What TubeForge does
 
 1. 🎙️ **Record your clean guitar DI** playing a riff straight inside TubeForge (or load a WAV/FLAC recording).
