@@ -95,8 +95,16 @@ Raw DI + Full Mix Song
    ├─► 7. Stage 2: 60-Cabinet Anti-Fizz Re-Search + Cut-Only High-End Roll-Off + Low-LR Neural Polish
    ├─► 8. Stage 3: Fast Post-Neural Rig Control Polish + 32-Band Graphic Match EQ (40 Hz–16 kHz)
    ├─► 9. Stereo Dual-Rig Training: Independent Left & Right Neural Amps + Waveform Phase Lock
-   └─► 10. Real-Time C++ AVX2+FMA3 Mono / Dual-Rig Stereo Playback (Zero Latency)
+   └─► 10. Stricter Multi-Point Scoring + Real-Time C++ AVX2+FMA3 Mono / Stereo Playback (Zero Latency)
 ```
+
+### Why 0.2.5 Match Scores Typically Sit in the 80s
+Older single-spectrum matchers average the entire song into one static EQ curve, making it easy to hit `95%+` even when pick attacks, palm mutes, or upper-mid fizz feel wrong. TubeForge 0.2.5 uses a **much stricter multi-point grading algorithm** across the full song:
+- **Multi-section consistency:** Splits the track into active time windows so tone must hold across intro, verse, chorus, and palm-muted riffs.
+- **Aligned note attacks & envelope decay:** Lines up your played notes against the album's matching notes (`±300 ms` tracking) and grades both spectral accuracy and transient/decay shape.
+- **Upper-mid fizz penalty:** Explicitly penalizes broadband inter-harmonic grit in the `2.5–4.5 kHz` harshness band.
+
+Because every local mismatch is penalized, an **80–89%** score in 0.2.5 represents a much tighter, more realistic live-guitar match than a `95%+` single-spectrum average.
 
 ### Stage-by-stage technical breakdown
 
@@ -105,7 +113,7 @@ Raw DI + Full Mix Song
    - When completely offline without weights, it seamlessly falls back to `stereo_guitar_estimate` (spatial side-energy + sustained-harmonic vs percussive-burst masking). Cached stems are reused automatically on rematches.
 
 2. **Automatic DI Reference Normalization (`measure_di_ref_db`)**
-   - Measures the DI's 2nd-highest 250 ms peak (the exact same detector used by live **Match Input** in `Source/dsp/InputMatch.h`) and normalizes the internal capture reference toward **−10 dBFS** (capped at `+6 dB` pre-amp boost so weak pickups never amplify pickup hiss).
+   - Measures the DI's 2nd-highest 250 ms peak (the exact same detector used by live **Match Input** in `Source/dsp/InputMatch.h`) and normalizes the internal capture reference toward **−10 dBFS** so weak and hot pickups enter the saturation screener at a consistent level.
 
 3. **Full-Clip Coarse-to-Fine Alignment (`find_coarse_offset` + `trust_mask.align`)**
    - **Coarse pass (~0.08 s):** Vectorized FFT cross-correlation across 12 normalized pitch-chroma bands (`80–2000 Hz`) searches and verifies the *entire* clip for the true riff offset — even if your DI starts several seconds before or after the song section.

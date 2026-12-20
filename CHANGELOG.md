@@ -11,6 +11,12 @@
   - Rework neural stability across the full `-46 dB` dying-note to `+15 dB` hot-pickup envelope (plus DI brightness generalization) while confining silence suppression strictly to true idle (`-88..-62 dB`) — eliminating dying-note sustain choking and hot-guitar instability.
   - Add high-gain category/crest screening (removing artificial `+6 dB` saturation caps and preventing blues/clean amp selection on metal tracks), anti-fizz cabinet selection (`2.5–15 kHz` speaker roll-off + cut-only high-end tailoring above `4.8–5 kHz`), full-clip FFT chroma alignment, independent Left/Right neural amp training with exact waveform phase & polarity lock (`+0.95..+0.996` correlation), and automatic verified BS-RoFormer-SW guitar isolation (with offline fallback).
   - Retrain all five bundled stock presets (*Waking the Demon*, *Pursuit Of Vikings*, *The Darkest Nights*, *Hades*, and *I Am Broken Too*) with verified natural sustain (`-3.0..+1.1 dB` vs stock tube amps down to `-58 dB`), clean `+10 dB` hot-guitar stability, and natural `5–16 kHz` speaker roll-off.
+- **Stricter Multi-Point Matching Score (Why Scores Sit in the 80s):** Replaced single-spectrum average grading with a much stricter multi-point scoring metric (`section_match.py`) that simultaneously evaluates:
+  1. Overall active spectral balance (`100 Hz–7.2 kHz`),
+  2. Multiple time-sliced song sections across the full track (so a preset cannot score high by matching one riff while drifting on another),
+  3. Per-note aligned attack snapshots and envelope decay (comparing your exact played notes against the album's matching notes), and
+  4. Upper-mid broadband grit/fizz penalty (`2.5–4.5 kHz`).
+  Because this multi-point standard penalizes local section drift, transient/envelope mismatch, and upper-mid fizz, realistic studio-grade matches now typically score in the **80–89%** range rather than the inflated 95%+ averages of single-spectrum matchers.
 - **Portable Standalone + Offline/Online Runtime 3:** Release `TubeForge-Standalone.zip` alongside `TubeForge-Setup.exe` and `TubeForge-Runtime-3.zip` in GitHub Actions, with automatic local-ZIP offline detection and GitHub download prompt in both Setup and Standalone.
 
 ## 0.2.1
