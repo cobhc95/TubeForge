@@ -12,6 +12,8 @@
 <p align="center">
   <a href="https://github.com/cobhc95/TubeForge/releases/latest"><b>⬇️ Download TubeForge</b></a>
   &nbsp;·&nbsp;
+  <a href="https://youtu.be/adNxwfk5qS4"><b>🎧 Live Audio Demo (YouTube)</b></a>
+  &nbsp;·&nbsp;
   <a href="#install">📖 How to install</a>
   &nbsp;·&nbsp;
   <a href="#neural-pipeline">🧠 How the 0.2.5 neural engine works</a>
