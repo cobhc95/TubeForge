@@ -37,14 +37,26 @@ void CapturesPanel::ListModel::paintListBoxItem(int row, juce::Graphics& g, int 
     g.setColour(e.usable ? kText : kOrange);
     g.drawText(e.name, x0, 0, (presets ? kNameW - 6 : kNameW) - 4, h, juce::Justification::centredLeft, true);
     if (presets)
-    {   // which engine trained it, and whether its source is here to retrain it
+    {   // which engine trained it, whether its source is here to retrain it, and any assigned hotkey badge
+        const auto badge = badgeForKey ? badgeForKey(e.presetKey) : juce::String();
+        const int badgeW = badge.isNotEmpty() ? 76 : 0;
         g.setFont(juce::FontOptions(11.0f));
         g.setColour(e.hasSource ? kGreen : kMuted);
         g.drawText((e.engine.endsWith("-modular") ? juce::String("Modular") : e.engine.isEmpty() ? juce::String("Legacy") : e.engine)
                        + juce::String::fromUTF8("  \xc2\xb7  ") + (e.hasSource ? "source kept" : "no source"),
-                   kNameW + 4, 0, w - kNameW - 10, h, juce::Justification::centredLeft, true);
+                   kNameW + 4, 0, w - kNameW - 10 - badgeW, h, juce::Justification::centredLeft, true);
+        if (badge.isNotEmpty())
+        {
+            auto br = juce::Rectangle<float>(static_cast<float>(w - badgeW - 4), 3.0f, static_cast<float>(badgeW), static_cast<float>(h - 6));
+            g.setColour(juce::Colour(0xff102230));
+            g.fillRoundedRectangle(br, 4.0f);
+            g.setColour(kCyan.withAlpha(0.75f));
+            g.drawRoundedRectangle(br, 4.0f, 1.0f);
+            g.setColour(kCyan);
+            g.setFont(juce::FontOptions(10.5f, juce::Font::bold));
+            g.drawText(badge, br.toNearestInt(), juce::Justification::centred, true);
+        }
         return;
-        g.setFont(juce::FontOptions(12.0f));
     }
     if (!e.usable)
     {
@@ -92,7 +104,8 @@ CapturesPanel::CapturesPanel()
         addAndMakeVisible(*l);
     }
     presetModel_.presets = true;
-    for (auto* b : { &refreshBtn_, &addBtn_, &openPresetsBtn_, &openStockBtn_, &openAmpsBtn_, &copyPathBtn_, &retrainBtn_, &playAmpBtn_, &trainAmpBtn_ })
+    presetModel_.badgeForKey = [this](const juce::String& k) { return hotkeyBadge ? hotkeyBadge(k) : juce::String(); };
+    for (auto* b : { &refreshBtn_, &addBtn_, &openPresetsBtn_, &openStockBtn_, &openAmpsBtn_, &copyPathBtn_, &retrainBtn_, &hotkeyBtn_, &playAmpBtn_, &trainAmpBtn_ })
     {
         b->setColour(juce::TextButton::buttonColourId, kBtn);
         b->setColour(juce::TextButton::textColourOffId, kText);
@@ -124,6 +137,15 @@ CapturesPanel::CapturesPanel()
         if (!e.hasSource) { note_ = "No capture source is kept for \"" + e.name + "\" on this PC, so it cannot be retrained."; repaint(); return; }
         note_.clear();
         if (onRetrain) onRetrain(e.presetKey);
+    };
+    hotkeyBtn_.setTooltip("Click any stock or personal preset, then press Hotkey to assign a keyboard shortcut for instant switching.");
+    hotkeyBtn_.onClick = [this] {
+        const int row = presetList_.getSelectedRow();
+        if (row < 0 || row >= presetModel_.getNumRows()) { note_ = "Click a preset in the list first."; repaint(); return; }
+        const auto& e = presetModel_.rows[static_cast<size_t>(row)];
+        if (e.presetKey.isEmpty()) { note_ = "Select a preset below the folder heading."; repaint(); return; }
+        note_.clear();
+        if (onSetHotkey) onSetHotkey(e.presetKey, e.name);
     };
     playAmpBtn_.setTooltip("Click an amp in the list, then Play amp: it plays as it is, with the current cabinet and no matching. "
                            "Double-click an amp does the same.");
@@ -243,11 +265,13 @@ void CapturesPanel::resized()
     l.removeFromTop(12);
     presetHead_ = l.removeFromTop(48);
     auto buttons=presetHead_.withHeight(28);
-    openPresetsBtn_.setBounds(buttons.removeFromRight(100));
-    buttons.removeFromRight(6);
-    openStockBtn_.setBounds(buttons.removeFromRight(109));
-    buttons.removeFromRight(6);
-    retrainBtn_.setBounds(buttons.removeFromRight(78));
+    openPresetsBtn_.setBounds(buttons.removeFromRight(92));
+    buttons.removeFromRight(5);
+    openStockBtn_.setBounds(buttons.removeFromRight(98));
+    buttons.removeFromRight(5);
+    retrainBtn_.setBounds(buttons.removeFromRight(72));
+    buttons.removeFromRight(5);
+    hotkeyBtn_.setBounds(buttons.removeFromRight(70));
     presetList_.setBounds(l);
 
     guide_ = right_.reduced(14, 12);

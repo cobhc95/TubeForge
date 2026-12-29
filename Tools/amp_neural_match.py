@@ -636,14 +636,13 @@ def neural_album_match(
         opt_params = list(student.parameters())
 
     C = 2048
-    opt = torch.optim.Adam(opt_params, lr=lr)
-    sched = torch.optim.lr_scheduler.LambdaLR(
-        opt, lambda s: min(1.0, (s + 1) / 30) * (0.12 + 0.88 * 0.5 * (1.0 + math.cos(math.pi * min(1.0, s / steps))))
-    )
+    import gpu_backend as gpu
+    opt = gpu.make_optimizer(opt_params, lr=lr, dev=dev)
+    base_lrs = [float(g["lr"]) for g in opt.param_groups]
 
     # Fast O(N log N) 4-resolution STFT loss (runs on CUDA when available, or fast CPU FFT on DirectML!)
     from amp_finetune import _mel_fb, _stft_pow
-    stft_dev = dev if (isinstance(dev, torch.device) and dev.type == "cuda") else "cpu"
+    stft_dev = dev if gpu.supports_complex_fft(dev) else "cpu"
     mr_specs = [
         (256,   64, _mel_fb(256,  nsr, n_mels=28, fmin=120.0, fmax=8000.0).to(stft_dev)),
         (512,  128, _mel_fb(512,  nsr, n_mels=40, fmin=100.0, fmax=8000.0).to(stft_dev)),
@@ -884,11 +883,13 @@ def neural_album_match(
             reg_l = sum(((p - p0) ** 2).sum() for p, p0 in zip(student.parameters(), theta0))
             loss = loss + reg_w * reg_l
 
+        lr_scale = min(1.0, (step + 1) / 30.0) * (0.12 + 0.88 * 0.5 * (1.0 + math.cos(math.pi * min(1.0, step / max(1, steps)))))
+        for g, blr in zip(opt.param_groups, base_lrs):
+            g["lr"] = blr * lr_scale
         opt.zero_grad()
         loss.backward()
-        torch.nn.utils.clip_grad_norm_(student.parameters(), 1.0)
+        gpu.clip_grad_norm_safe(student.parameters(), 1.0, dev)
         opt.step()
-        sched.step()
         hist.append((alb_val, harm_val, stab_val, float(sil2)))
 
         if step % log_step == 0 or step == steps - 1:

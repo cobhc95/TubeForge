@@ -11,6 +11,7 @@
 #include "reverb/ReverbPanel.h"
 #include "TubeLook.h"
 #include "RigCard.h"
+#include "PresetHotkeys.h"
 
 // The v1.2 window (drop zones, match graph with Match %, active-rig line, knobs) plus the v1.3 additions:
 // play buttons for the DI and the song, a button that removes the DI, and the song strip with one selected part.
@@ -95,12 +96,14 @@ private:
 };
 
 class TubForgeMainView : public juce::Component, public juce::FileDragAndDropTarget,
-                                     private juce::Timer
+                                     private juce::KeyListener, private juce::Timer
 {
 public:
     explicit TubForgeMainView(TubForgeAudioProcessor&);
     ~TubForgeMainView() override;
     bool keyPressed(const juce::KeyPress&) override;
+    bool keyPressed(const juce::KeyPress&, juce::Component*) override;
+    void parentHierarchyChanged() override;
 
     void paint(juce::Graphics&) override;
     void resized() override;
@@ -137,8 +140,12 @@ private:
     int presetRefreshCountdown_ = 0;
 
     juce::TextButton captureBtn_ { "CAPTURE TONE" };
+    juce::ToggleButton captureMatchLevel_ { "Match output to stock presets (save into capture)" };
+    juce::TextButton captureSaveLevelBtn_ { "Match & overwrite current preset" };
     juce::TextButton savePresetBtn_ { "Save" };
     juce::TextButton loadPresetBtn_ { "Load" };
+    juce::ToggleButton levelMatchToggle_ { "Match level" };
+    juce::TextButton presetHotkeyBtn_ { "Key" };
     juce::TextButton importGear_, openGear_{"Open folder"}, syncGear_{"Refresh"};
     juce::ComboBox origin_, folder_;
     juce::TextEditor gearSearch_;
@@ -280,7 +287,12 @@ private:
 
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>
         inputAtt_, gateAtt_, gainAtt_, tightAtt_, bassAtt_, midAtt_, trebleAtt_, presenceAtt_, outputAtt_;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> cabAtt_, limiterAtt_;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> cabAtt_, limiterAtt_, levelMatchAtt_;
+    tubforge::PresetHotkeys hotkeys_;
+    juce::Component::SafePointer<juce::Component> hotkeyHost_;
+    void bakeCurrentPresetLevel();
+    void bindHotkeyForPreset(const juce::String& presetKey, const juce::String& displayName);
+    bool handleGlobalHotkey(const juce::KeyPress& key);
 
     std::unique_ptr<juce::FileChooser> fileChooser_;
 
@@ -307,6 +319,7 @@ class TubForgeAudioProcessorEditor : public juce::AudioProcessorEditor
 public:
     static constexpr int kViewW = 880, kViewH = 728;
     explicit TubForgeAudioProcessorEditor(TubForgeAudioProcessor&);
+    void paint(juce::Graphics&) override;
     void resized() override;
     void updateViewHeight(int newH);
 

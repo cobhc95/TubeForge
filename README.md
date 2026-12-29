@@ -50,7 +50,7 @@ Every GitHub release ships **three assets**:
 
 | Download | What it is |
 |---|---|
-| **[TubeForge-Setup.exe](https://github.com/cobhc95/TubeForge/releases/latest/download/TubeForge-Setup.exe)** | Full Windows installer (no admin needed). Installs VST3 plugins (`TubeForge.vst3`, `TubeForge Gate.vst3`), Standalone app (`TubeForge.exe`), capture engine, 58 stock amps, 60 measured IRs, and 5 stock presets. |
+| **[TubeForge-Setup.exe](https://github.com/cobhc95/TubeForge/releases/latest/download/TubeForge-Setup.exe)** | Full Windows installer (no admin needed). Installs VST3 plugins (`TubeForge.vst3`, `TubeForge Gate.vst3`), Standalone app (`TubeForge.exe`), capture engine, 58 stock amps, 60 measured IRs, and 7 stock presets. |
 | **[TubeForge-Standalone.zip](https://github.com/cobhc95/TubeForge/releases/latest/download/TubeForge-Standalone.zip)** | Portable standalone app (`TubeForge.exe` + `TubeForge Engine`). Extract and play without running an installer. |
 | **[TubeForge-Runtime-3.zip](https://github.com/cobhc95/TubeForge/releases/download/runtime-3/TubeForge-Runtime-3.zip)** | Optional offline Python 3.12 + PyTorch runtime pack (~400 MB) for offline installation. |
 
@@ -58,7 +58,7 @@ Every GitHub release ships **three assets**:
 
 - **Setup (`TubeForge-Setup.exe`)**: Reuses an already-installed Runtime 3 automatically. If missing, it first looks for `TubeForge-Runtime-3.zip` in the same folder as Setup (offline install). Only if neither is found does Setup download Runtime 3 from GitHub and verify its pinned SHA-256 checksum before extracting.
 - **Portable Standalone (`TubeForge-Standalone.zip`)**: Lets you play all stock amps and presets immediately. On launch, if Runtime 3 is not installed yet, it checks for `TubeForge-Runtime-3.zip` beside `TubeForge.exe` (offering one-click offline setup) or offers to download and SHA-256-verify Runtime 3 from GitHub so **Match Song** and neural training are ready.
-- **Updating from 0.2.0 / 0.2.1 / 0.2.2 to 0.2.5**: 0.2.5 reuses the same **Runtime 3**. Close your DAW and TubeForge, then run the new Setup. Your custom presets, imports, and `Documents\TubeForge` library are preserved.
+- **Updating from 0.2.0–0.2.5 to 0.2.6**: 0.2.6 reuses the same **Runtime 3**. Close your DAW and TubeForge, then run the new Setup. Your custom presets, imports, and `Documents\TubeForge` library are preserved.
 
 ### First-time launch
 
@@ -181,7 +181,7 @@ Open **Amp → Calibrate 5s** and play several hard chords at your normal interf
 - **Mono mode (default):** Switch **Average**, **Left**, and **Right** beside the preset name to recall each side's complete neural amp, drive pedal, physical cabinet IR, 6-band Match EQ, and saved spectrum graph (with full backwards compatibility for older single-amp presets).
 - **Stereo mode:** Click **Mono / Stereo** beside the voice selector to unfold a parallel pedalboard row underneath (`L` on top → Out L, `R` below → Out R). Click any pedal on either row to browse amps/cabs, import `.nam`/`.wav` gear, or edit knobs independently per channel, feeding one shared Stereo Reverb and Stereo Limiter. Panning hard Left or hard Right in a DAW isolates that side's exact album tone automatically.
 
-### Amp & Cabinet Library (58 Stock NAMs · 60 Measured IRs · 5 Stock Rigs)
+### Amp & Cabinet Library (58 Stock NAMs · 60 Measured IRs · 7 Stock Rigs)
 
 Select **Amp → Import NAM** or **Cabinet → Import IR** (or drag-and-drop files onto the card). Your imports appear first with a blue **Yours** badge and support nested folders (`Documents\TubeForge\Amps\Yours`, `Cabinets\Yours`, `Presets\Yours`). Search by model, author, folder, or tag (**clean**, **blues**, **crunch**, **rock**, **metal**, **high gain**, **distorted**).
 
@@ -211,7 +211,7 @@ Always visible in the header, listening directly to your clean DI before the gat
 
 - **Programs** (`Documents\TubeForge\Programs`) save the entire TubeForge state (gate, rig, knobs, reverb).
 - **Capture Sources** (`Documents\TubeForge\Capture Sources\*.tubsource`) archive your private DI, song slice, and separated stem locally so **Library → Retrain** can rerun newer TubeForge engines on your captures without re-separating. Capture sources are never embedded inside shared `.tubforge` presets.
-- **Five modular stock presets** are bundled with Setup and Standalone: Amon Amarth (*Pursuit Of Vikings*), As I Lay Dying (*The Darkest Nights*), Bullet For My Valentine (*Waking the Demon*), Kalmah (*Hades*), and Killswitch Engage (*I Am Broken Too*).
+- **Seven modular stock presets** are bundled with Setup and Standalone: Amon Amarth (*Pursuit Of Vikings*), As I Lay Dying (*The Darkest Nights*), Bullet For My Valentine (*Waking the Demon*), Children of Bodom (*Needled 24/7*), Kalmah (*Hades*), Killswitch Engage (*I Am Broken Too*), and Metallica (*Master of Puppets*).
 
 ---
 

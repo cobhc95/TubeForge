@@ -19,6 +19,8 @@ public:
     std::function<void(const juce::File&, const juce::String&)> onTrainAmp;    // train the chosen amp on the loaded DI's noise
     std::function<void(const juce::String&)> onRetrain;     // run today's engine again on the chosen preset's kept source
     std::function<void(const juce::String&)> onLoad;
+    std::function<void(const juce::String&, const juce::String&)> onSetHotkey;  // (presetKey, displayName)
+    std::function<juce::String(const juce::String&)> hotkeyBadge;               // formatted hotkey badge for presetKey
     std::function<juce::String()> busyText;                 // what the engine is doing right now (empty: nothing)
 
 private:
@@ -28,6 +30,7 @@ private:
     {
         std::vector<Entry> rows;
         bool presets = false;
+        std::function<juce::String(const juce::String&)> badgeForKey;
         int getNumRows() override { return static_cast<int>(rows.size()); }
         void paintListBoxItem(int row, juce::Graphics& g, int w, int h, bool selected) override;
         std::function<void(int)> onDouble;
@@ -45,7 +48,8 @@ private:
     ListModel ampModel_, presetModel_;
     juce::ListBox ampList_ { "amps", &ampModel_ }, presetList_ { "presets", &presetModel_ };
     juce::TextButton refreshBtn_ { "Refresh" }, addBtn_ { juce::String::fromUTF8("Add files\xe2\x80\xa6") },
-                     openPresetsBtn_ { "Presets" }, openStockBtn_ { "All files" }, retrainBtn_ { "Retrain" }, playAmpBtn_ { "Play amp" }, trainAmpBtn_ { "Train on my noise" }, openAmpsBtn_ { "Open folder" }, copyPathBtn_ { "Copy path" };
+                     openPresetsBtn_ { "Presets" }, openStockBtn_ { "All files" }, retrainBtn_ { "Retrain" }, hotkeyBtn_ { "Hotkey" },
+                     playAmpBtn_ { "Play amp" }, trainAmpBtn_ { "Train on my noise" }, openAmpsBtn_ { "Open folder" }, copyPathBtn_ { "Copy path" };
     std::unique_ptr<juce::FileChooser> chooser_;
 
     juce::Rectangle<int> left_, right_, ampHead_, presetHead_, guide_;

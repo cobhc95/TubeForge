@@ -75,16 +75,18 @@ def main():
     e0, amp0, nj, gin, s0 = best
     print(f"[Take] starting from {amp0['name']} (already within ESR {100 * e0:.0f} % with its level fitted)", flush=True)
 
+    import gpu_backend as gpu
     model = t.OfficialNamWaveNet(nj).float().to(dev); model.train()
     for p in model.parameters(): p.requires_grad_(True)
-    out_gain = torch.tensor(float(s0), requires_grad=True)          # folded into the head at the end
-    opt = torch.optim.Adam(list(model.parameters()) + [out_gain], lr=1e-3)
-    sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda k: min(1.0, (k + 1) / 100) * (0.05 + 0.95 * 0.5 * (1 + math.cos(math.pi * min(1.0, k / a.steps)))))
+    out_gain = torch.tensor(float(s0), device=dev, requires_grad=True)          # folded into the head at the end
+    opt = gpu.make_optimizer(list(model.parameters()) + [out_gain], lr=1e-3, dev=dev)
+    lr_mult = lambda k: min(1.0, (k + 1) / 100) * (0.05 + 0.95 * 0.5 * (1 + math.cos(math.pi * min(1.0, k / max(1, a.steps)))))
     RF, L, B = 8192, 16384, 16
     xt, yt = torch.from_numpy(x * gin), torch.from_numpy(y)
     e_act = np.convolve(np.abs(y), np.ones(4800) / 4800, "same"); starts = np.flatnonzero(e_act[RF:len(y) - L] > np.percentile(e_act, 30)) + RF
     rng = np.random.default_rng(0); t0 = time.time(); hist = []
-    wins = {n_: torch.hann_window(n_) for n_ in (256, 1024, 4096)}
+    fft_dev = dev if gpu.supports_complex_fft(dev) else torch.device("cpu")
+    wins = {n_: torch.hann_window(n_, device=fft_dev) for n_ in (256, 1024, 4096)}
     def spec_loss(p_, y_):
         """log-magnitude and magnitude differences at three window lengths (timing tolerant, polarity blind)"""
         tot = 0.0
@@ -93,19 +95,20 @@ def main():
             tot = tot + (torch.log(P_ + 1e-4) - torch.log(Y_ + 1e-4)).abs().mean() + ((P_ - Y_) ** 2).sum().sqrt() / ((Y_ ** 2).sum().sqrt() + 1e-8)
         return tot / len(wins)
     for step in range(a.steps):
+        opt.param_groups[0]["lr"] = 1e-3 * lr_mult(step)
         s = rng.choice(starts, size=B)
-        xb = torch.stack([xt[i - RF:i + L] for i in s]).unsqueeze(1).to(dev); yb = torch.stack([yt[i:i + L] for i in s]).to(dev)
-        p = forward_grad(model, xb)[:, 0, RF:] * out_gain.to(dev)
-        loss = spec_loss(p.to("cpu"), yb.to("cpu"))
+        xb = torch.stack([xt[i - RF:i + L] for i in s]).unsqueeze(1).to(dev); yb = torch.stack([yt[i:i + L] for i in s]).to(fft_dev)
+        p = forward_grad(model, xb)[:, 0, RF:] * out_gain
+        loss = spec_loss(p.to(fft_dev), yb)
         e = loss.detach().view(1)
-        opt.zero_grad(); loss.backward(); torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0); opt.step(); sched.step()
+        opt.zero_grad(); loss.backward(); gpu.clip_grad_norm_safe(model.parameters(), 1.0, dev); opt.step()
         hist.append(float(e.mean()))
         if step % max(1, a.steps // 10) == 0 or step == a.steps - 1:
             print(f"[Take] step {step + 1}/{a.steps}: spectral distance {np.mean(hist[-200:]):.3f} ({time.time() - t0:.0f} s)", flush=True)
     model.eval()
     with torch.no_grad():
-        pv = model(torch.from_numpy(xv * gin).view(1, 1, -1).to(dev))[0, 0].to("cpu") * float(out_gain)
-        Pv = torch.stft(pv, 4096, 1024, window=wins[4096], return_complex=True).abs(); Yv = torch.stft(torch.from_numpy(yv), 4096, 1024, window=wins[4096], return_complex=True).abs()
+        pv = model(torch.from_numpy(xv * gin).view(1, 1, -1).to(dev))[0, 0].to("cpu") * float(out_gain.detach().to("cpu"))
+        Pv = torch.stft(pv, 4096, 1024, window=wins[4096].to("cpu"), return_complex=True).abs(); Yv = torch.stft(torch.from_numpy(yv), 4096, 1024, window=wins[4096].to("cpu"), return_complex=True).abs()
         loudf = Yv.pow(2).sum(0) > Yv.pow(2).sum(0).max() * 1e-3
         val = float((20 * torch.log10(Pv[4:800, loudf] + 1e-5) - 20 * torch.log10(Yv[4:800, loudf] + 1e-5)).abs().mean())
     # the input gain and the output level go into the weights, so the file plays the take from the plain DI

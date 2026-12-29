@@ -42,7 +42,7 @@ $stage  = Join-Path $dist "stage"
 $engine = Join-Path $stage "TubeForge Engine"
 New-Item -ItemType Directory -Force (Join-Path $engine "Tools"), (Join-Path $engine "Models") | Out-Null
 Copy-Item $vst3, $gate, $app $stage -Recurse
-foreach ($f in "tubforge_engine.py", "find_riff.py", "articulation.py", "tf_metrics.py", "tone_level.py", "trust_mask.py",
+foreach ($f in "tubforge_engine.py", "gpu_backend.py", "find_riff.py", "articulation.py", "tf_metrics.py", "tone_level.py", "trust_mask.py",
                 "amp_clean.py", "amp_finetune.py", "amp_neural_match.py", "fizz_meter.py", "real_cab.py", "rig_bank.py", "section_match.py", "library_setup.py", "chord_meter.py") {
     Copy-Item (Join-Path $root "Tools\$f") (Join-Path $engine "Tools")
 }

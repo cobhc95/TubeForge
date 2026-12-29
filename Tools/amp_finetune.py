@@ -93,23 +93,26 @@ def finetune(nam_json, x_model_rate, target_model_rate, weights_mask, cab_ir_mod
     same-notes frames (or None = all active frames).  cab_ir_model_rate: the cab to listen through while training.
     Returns (new nam_json, info dict)."""
     import tubforge_engine as t
+    import gpu_backend as gpu
     torch.manual_seed(seed); rng = np.random.default_rng(seed)
     sr = int(nam_json.get("sample_rate") or 48000)
     model = t.OfficialNamWaveNet(nam_json).float()
-    dev = device if device is not None else "cpu"
+    dev = device if device is not None else torch.device("cpu")
     try:
         model = model.to(dev)
     except Exception:
-        dev = "cpu"; model = model.to(dev)
+        dev = torch.device("cpu"); model = model.to(dev)
     model.train()
     theta0 = [p.detach().clone() for p in model.parameters()]
     for p in model.parameters():
         p.requires_grad_(True)
-    opt = torch.optim.Adam(model.parameters(), lr=lr_)
-    bias = torch.tensor(tex_bias, dtype=torch.float32).view(1, -1)      # separator bias of the meter: aim at the true guitar
+    opt = gpu.make_optimizer(model.parameters(), lr=lr_, dev=dev)
+    fft_dev = dev if gpu.supports_complex_fft(dev) else torch.device("cpu")
+    bias = torch.tensor(tex_bias, dtype=torch.float32, device=fft_dev).view(1, -1)  # separator bias of the meter: aim at the true guitar
     n_fft, hop = 2048, 512
-    fb = _mel_fb(n_fft, sr)                                        # the loss runs on the CPU (no complex FFT on DirectML)
-    freqs = torch.from_numpy(np.fft.rfftfreq(n_fft, 1 / sr).astype(np.float32))
+    fb_cpu = _mel_fb(n_fft, sr)
+    fb = fb_cpu.to(fft_dev)                                        # GPU on CUDA, CPU on DirectML (no complex FFT on DML)
+    freqs = torch.from_numpy(np.fft.rfftfreq(n_fft, 1 / sr).astype(np.float32)).to(fft_dev)
     cab = torch.from_numpy(np.asarray(cab_ir_model_rate, dtype=np.float32)).flip(0).view(1, 1, -1).to(dev)
     L = int(crop_s * sr); rf = 8192                                   # receptive-field warm-up, dropped from the loss
     x = np.asarray(x_model_rate, dtype=np.float32); y = np.asarray(target_model_rate, dtype=np.float32)
@@ -124,9 +127,9 @@ def finetune(nam_json, x_model_rate, target_model_rate, weights_mask, cab_ir_mod
     all_starts = np.flatnonzero((any_act > np.percentile(any_act, 40))[rf:n - L - cab.shape[-1]]) + rf
     with torch.no_grad():
         Pg = _stft_pow(torch.from_numpy(y[:n]).unsqueeze(0), n_fft, hop)
-        Mg = 10 * torch.log10(torch.einsum("mf,bft->bmt", fb, Pg) + 1e-9)[0]
+        Mg = 10 * torch.log10(torch.einsum("mf,bft->bmt", fb_cpu, Pg) + 1e-9)[0]
         keep = Mg.mean(0) > Mg.mean(0).max() - 30
-        My_global = Mg[:, keep].mean(1)
+        My_global = Mg[:, keep].mean(1).to(fft_dev)
         My_global = My_global - My_global.mean()
     if len(starts) < 10:
         log("[Fine-tune] not enough usable frames; skipped")
@@ -141,7 +144,7 @@ def finetune(nam_json, x_model_rate, target_model_rate, weights_mask, cab_ir_mod
         yb = torch.stack([tgt_all[i:i + L] for i in s]).to(dev)
         amp = forward_grad(model, xb)[:, :, rf:]                                  # (b,1,L)
         wet = F.conv1d(F.pad(amp, (cab.shape[-1] - 1, 0)), cab)[:, 0, :]          # causal convolution with the cab
-        wet = wet.to("cpu"); yb = yb.to("cpu")
+        wet = wet.to(fft_dev); yb = yb.to(fft_dev)
         # level-matched: the cab is re-solved afterwards, the loss is about shape and texture, not loudness
         g = (yb.pow(2).mean(1, keepdim=True) / (wet.pow(2).mean(1, keepdim=True) + 1e-9)).sqrt().detach()
         wet = wet * g
@@ -153,12 +156,12 @@ def finetune(nam_json, x_model_rate, target_model_rate, weights_mask, cab_ir_mod
         e = torch.stack([(Mw.roll(sh, 2) - My).abs().mean(1) for sh in (-2, -1, 0, 1, 2)], 0).amin(0)[:, 2:-2]   # (b, t)
         mel_l = e.mean()
         tex_l = (harmonicity_t(Pw, freqs, sr) - (harmonicity_t(Py, freqs, sr).detach() - bias)).abs().mean()
-        reg_l = sum(((p - p0) ** 2).sum() for p, p0 in zip(model.parameters(), theta0))
-        anc_l = torch.zeros(())
+        reg_l = sum(((p - p0) ** 2).sum() for p, p0 in zip(model.parameters(), theta0)).to(fft_dev)
+        anc_l = torch.zeros((), device=fft_dev)
         if anchor_w > 0.0 and len(all_starts) > 10:
             s2 = rng.choice(all_starts, size=batch)
             xb2 = torch.stack([torch.from_numpy(x[i - rf:i + L]) for i in s2]).unsqueeze(1).to(dev)
-            wet2 = F.conv1d(F.pad(forward_grad(model, xb2)[:, :, rf:], (cab.shape[-1] - 1, 0)), cab)[:, 0, :].to("cpu")
+            wet2 = F.conv1d(F.pad(forward_grad(model, xb2)[:, :, rf:], (cab.shape[-1] - 1, 0)), cab)[:, 0, :].to(fft_dev)
             M2 = 10 * torch.log10(torch.einsum("mf,bft->bmt", fb, _stft_pow(wet2, n_fft, hop)) + 1e-9).mean((0, 2))
             d = (M2 - M2.mean()) - My_global
             anc_l = d.abs().mean()
@@ -172,7 +175,7 @@ def finetune(nam_json, x_model_rate, target_model_rate, weights_mask, cab_ir_mod
         excess = (grit(Pw) - grit(Py) - .25).clamp(0, 4).mean()
         loss = mel_l + tex_w * tex_l + reg * reg_l + anchor_w * anc_l + .22 * excess
         opt.zero_grad(); loss.backward()
-        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+        gpu.clip_grad_norm_safe(model.parameters(), 1.0, dev)
         opt.step()
         hist.append((float(mel_l), float(tex_l)))
         if step % log_step == 0 or step == steps - 1:

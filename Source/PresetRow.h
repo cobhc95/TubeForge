@@ -31,7 +31,7 @@ inline juce::StringArray gateIds()
 
 inline juce::StringArray settingsIds()
 {
-    return { "inputDb", "gateDb", "gainScale", "tightOffset", "bassDb", "midDb", "trebleDb", "presenceDb", "outputDb", "cabEnabled" };
+    return { "inputDb", "gateDb", "gainScale", "tightOffset", "bassDb", "midDb", "trebleDb", "presenceDb", "outputDb", "cabEnabled", "levelMatch" };
 }
 
 inline juce::StringArray names(const juce::String& kind)

@@ -27,6 +27,7 @@ struct AmpParams
     float sag = 0.12f;               // Dynamic poweramp sag / compression (0.0 .. 0.55)
     float interStageLpfHz = 7200.0f; // Inter-stage smoothness LPF (3500 .. 13000 Hz)
     float outputGain = 0.45f;        // Matched output trim
+    float matchedOutputGain = 0.0f;  // Stock-matched output gain (0 = use outputGain)
 };
 
 struct DiffAmpWeights

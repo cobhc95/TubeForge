@@ -157,30 +157,16 @@ class OfficialNamWaveNet(nn.Module):
 
 
 _NAM_CACHE = {}
-_NAM_DEVICE = None          # None = not decided yet; "cpu" or a torch-directml device
+import gpu_backend as gpu
 
 
 def nam_device():
-    """Where amp renders run.  TF_DEVICE=cpu forces the CPU; otherwise a DirectML GPU (any vendor, Windows) is used when
-    the optional torch-directml package is installed and a device is present.  Everything falls back to the CPU."""
-    global _NAM_DEVICE
-    if _NAM_DEVICE is None:
-        _NAM_DEVICE = "cpu"
-        if os.environ.get("TF_DEVICE", "auto").lower() != "cpu":
-            if torch.cuda.is_available():
-                _NAM_DEVICE = torch.device("cuda")
-                print(f"[Device] amp renders on GPU via CUDA: {torch.cuda.get_device_name(0)}", flush=True)
-            else:
-                try:
-                    import torch_directml
-                    if torch_directml.is_available():
-                        _NAM_DEVICE = torch_directml.device()
-                        print(f"[Device] amp renders on GPU via DirectML: {torch_directml.device_name(torch_directml.default_device())}", flush=True)
-                except Exception:
-                    _NAM_DEVICE = "cpu"
-        if isinstance(_NAM_DEVICE, str):
-            print("[Device] amp renders on CPU", flush=True)
-    return _NAM_DEVICE
+    """Where amp renders & training run (CUDA -> DirectML discrete GPU -> CPU fallback)."""
+    return gpu.select_device().device
+
+
+def nam_device_info() -> gpu.DeviceInfo:
+    return gpu.select_device()
 
 
 def load_nam_cached(nam_path: str) -> OfficialNamWaveNet:
@@ -189,11 +175,13 @@ def load_nam_cached(nam_path: str) -> OfficialNamWaveNet:
             d = json.load(f)
         m = OfficialNamWaveNet(d)
         dev = nam_device()
-        if not isinstance(dev, str):
+        if not gpu.is_cpu_device(dev):
             try:
                 m = m.to(dev)
-            except Exception:
-                pass
+            except Exception as e:
+                print(f"[Device] model.to({dev}) failed ({str(e)[:120]}); moving to CPU", flush=True)
+                gpu.force_cpu(str(e)[:120])
+                m = m.to("cpu")
         _NAM_CACHE[nam_path] = m
     return _NAM_CACHE[nam_path]
 
@@ -206,34 +194,48 @@ def load_nam_cached(nam_path: str) -> OfficialNamWaveNet:
 NAM_CHUNK = 1 << 19
 
 
-def _nam_pieces(model: OfficialNamWaveNet, x_rs: np.ndarray, dev) -> np.ndarray:
+def _nam_pieces(model: OfficialNamWaveNet, x_rs: np.ndarray, dev, chunk: int = NAM_CHUNK) -> np.ndarray:
+    on_cpu = gpu.is_cpu_device(dev)
     def run(v):
-        y = model(torch.from_numpy(v).view(1, 1, -1) if isinstance(dev, str) else torch.from_numpy(v).view(1, 1, -1).to(dev))[0, 0]
-        return (y if isinstance(dev, str) else y.to("cpu")).numpy().astype(np.float32)
+        t = torch.from_numpy(np.ascontiguousarray(v, dtype=np.float32)).view(1, 1, -1)
+        if not on_cpu:
+            t = t.to(dev)
+        y = model(t)[0, 0]
+        return (y if on_cpu else y.to("cpu")).numpy().astype(np.float32)
     n = len(x_rs)
-    if n <= NAM_CHUNK:
+    if n <= chunk:
         return run(x_rs)
     out = np.empty(n, dtype=np.float32)
-    for a in range(0, n, NAM_CHUNK):
+    for a in range(0, n, chunk):
         c = max(0, a - model.receptive_field)
-        out[a:a + NAM_CHUNK] = run(x_rs[c:a + NAM_CHUNK])[a - c:]
+        out[a:a + chunk] = run(x_rs[c:a + chunk])[a - c:]
     return out
 
 
 def _nam_forward(model: OfficialNamWaveNet, x_rs: np.ndarray) -> np.ndarray:
-    """One amp render on the chosen device; any GPU failure drops the whole session back to the CPU."""
-    global _NAM_DEVICE
+    """One amp render on the chosen device; retries smaller chunks on GPU OOM before falling back to CPU."""
     dev = nam_device()
-    if not isinstance(dev, str):
-        try:
-            return _nam_pieces(model, x_rs, dev)
-        except Exception as e:
-            print(f"[Device] GPU render failed ({str(e)[:120]}); continuing on CPU", flush=True)
-            _NAM_DEVICE = "cpu"
-            for k in list(_NAM_CACHE):
-                _NAM_CACHE[k] = _NAM_CACHE[k].to("cpu")
-            model = model.to("cpu")
-    return _nam_pieces(model, x_rs, "cpu")
+    if not gpu.is_cpu_device(dev):
+        last_err = None
+        for chunk in (NAM_CHUNK, NAM_CHUNK // 4, NAM_CHUNK // 16):
+            try:
+                y = _nam_pieces(model, x_rs, dev, chunk=chunk)
+                if np.all(np.isfinite(y)):
+                    return y
+                last_err = RuntimeError("non-finite GPU render output")
+            except Exception as e:
+                last_err = e
+                if gpu.is_cuda_device(dev):
+                    try:
+                        torch.cuda.empty_cache()
+                    except Exception:
+                        pass
+        print(f"[Device] GPU render failed ({str(last_err)[:120]}); continuing on CPU", flush=True)
+        gpu.force_cpu(str(last_err)[:120])
+        for k in list(_NAM_CACHE):
+            _NAM_CACHE[k] = _NAM_CACHE[k].to("cpu")
+        model = model.to("cpu")
+    return _nam_pieces(model, x_rs, torch.device("cpu"))
 
 
 def apply_hpf_biquad(x: np.ndarray, sr: int, freq_hz: float) -> np.ndarray:
@@ -485,9 +487,22 @@ def separate_guitar_bs_roformer(song_path: str, song_audio: np.ndarray, sr: int,
     t0 = time.time()
 
     from audio_separator.separator import Separator
-    sep = Separator(output_dir=tmp_dir, output_format="WAV", use_autocast=False, model_file_dir=model_dir)
-    sep.load_model(model_filename="BS-Roformer-SW.ckpt")
-    out_files = sep.separate(tmp_in)
+    dinfo = nam_device_info()
+    use_dml = (dinfo.backend == "directml")
+    try:
+        sep = Separator(output_dir=tmp_dir, output_format="WAV", use_autocast=False,
+                        use_directml=use_dml, model_file_dir=model_dir)
+        sep.load_model(model_filename="BS-Roformer-SW.ckpt")
+        out_files = sep.separate(tmp_in)
+    except Exception as e:
+        if use_dml:
+            print(f"[Separator] DirectML separation failed ({str(e)[:140]}); retrying on CPU", flush=True)
+            sep = Separator(output_dir=tmp_dir, output_format="WAV", use_autocast=False,
+                            use_directml=False, model_file_dir=model_dir)
+            sep.load_model(model_filename="BS-Roformer-SW.ckpt")
+            out_files = sep.separate(tmp_in)
+        else:
+            raise
 
     guitar_file = None
     for f in out_files:
@@ -1665,6 +1680,10 @@ def main():
                              "and hissier than the separated guitar).")
     parser.add_argument("--top-end", choices=["base", "d1", "d2", "d2p"], default="d2p",
                         help="Rule above observable_hz when the trust mask is on")
+    parser.add_argument("--match-level", action=argparse.BooleanOptionalAction, default=True,
+                        help="Save preset outputGain matched to stock presets' loudness (default: on)")
+    parser.add_argument("--match-level-rms", type=float, default=0.175,
+                        help="Target active RMS for --match-level (matched to stock presets)")
     args = parser.parse_args()
     if any(not math.isfinite(w) or w < 0 for w in (args.clean_amp_weight, args.clean_chord_weight, args.clean_idle_weight)):
         parser.error("Noise training weights must be finite and non-negative")
@@ -1678,6 +1697,8 @@ def main():
 
     root_dir = args.root or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     torch.set_num_threads(max(1, os.cpu_count() or 4))
+    dev_info = nam_device_info()
+    emit_progress(3, f"Compute: {dev_info.label}")
     if args.train_amp:
         if not args.cab_ir:
             raise SystemExit("--train-amp needs --cab-ir")
@@ -2207,6 +2228,7 @@ def main():
     rms_w = float(np.sqrt(np.mean(wet_act ** 2))) + 1e-8
     rms_t = float(np.sqrt(np.mean(tgt_act ** 2))) + 1e-8
     out_gain = float(np.clip(rms_t / rms_w, 0.05, 8.0))
+    matched_out_gain = float(np.clip(args.match_level_rms / rms_w, 0.05, 8.0))
     wet_full *= out_gain
     if args.out_wav_prepolish:
         sf.write(args.out_wav_prepolish, np.clip(wet_full, -0.99, 0.99), sr, subtype="PCM_16")
@@ -2327,6 +2349,7 @@ def main():
         "topParts": top_parts,
         "cabSmoothFraction": float(args.cab_smooth),
         "engineVersion": ENGINE_VERSION,
+        "computeDevice": nam_device_info().label,
         "captureSource": args.source_name or "",          # the .tubsource this capture can be retrained from (by name)
         "cabLowSmoothFraction": float(args.cab_low_smooth),
         "airPull": float(args.air_pull) if args.air == "restored" else 1.0,
@@ -2352,7 +2375,7 @@ def main():
         "articulationHighPartTrim": float(artic_kh),
         "toneLevelLowSlope": float(tl_lo),
         "toneLevelHighSlope": float(tl_hi),
-        "toneLevelMedianDb": float(tl_med),
+        "toneLevelMedianDb": float(tl_med + (20.0 * math.log10(max(matched_out_gain, 1e-6) / max(out_gain, 1e-6)) if (args.match_level and tl_med != 0.0) else 0.0)),
         "toneLevelLowTrim": float(tl_klo),
         "toneLevelHighTrim": float(tl_khi),
         "postDeFizzLpfHz": float(polish_weights["deFizzLpfHz"]) if args.polish != "v1" else 0.0,
@@ -2386,7 +2409,9 @@ def main():
         "drive": 24.0, "preHpfHz": max(35.0, float(win_hpf_hz)), "preMidDb": 0.0, "preMidHz": 850.0,
         "interHpfHz": 100.0, "asymmetry": 0.15, "clipHardness": 1.6, "sag": 0.0,
         "interStageLpfHz": 8000.0,
-        "outputGain": float(out_gain),
+        "outputGain": float(matched_out_gain if args.match_level else out_gain),
+        "rawOutputGain": float(out_gain),
+        "matchedOutputGain": float(matched_out_gain),
         "cabIr": final_ir.tolist(),
         "targetSpectrumDb": compute_display_spec(tgt_act, sr),
         "matchedSpectrumDb": compute_display_spec(wet_act_final, sr),

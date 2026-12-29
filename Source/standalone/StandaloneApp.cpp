@@ -518,31 +518,62 @@ public:
 
     AudioBar& bar() { return bar_; }
 
+    void paint(juce::Graphics& g) override
+    {
+        g.fillAll(kBar);
+    }
+
     void resized() override
     {
-        // the bar is laid out at the rig's designed width and scaled with it, so its buttons match the rig's
+        if (inLayout_) return;
+        inLayout_ = true;
+        const int cw = juce::jmax(1, getWidth());
+        const int ch = juce::jmax(1, getHeight());
+        const float edDesignW = static_cast<float>(AudioBar::kDesignWidth);
+        const float edDesignH = editor_ != nullptr
+            ? static_cast<float>(static_cast<int>(editor_->getProperties().getWithDefault("designH", 728)))
+            : 728.0f;
+        const float totalDesignH = static_cast<float>(AudioBar::kHeight) + edDesignH;
+        // Uniformly scale so both bar + rig fit cleanly at any window aspect ratio (including maximised)
+        scale_ = juce::jlimit(0.55f, 4.0f, juce::jmin(static_cast<float>(cw) / edDesignW,
+                                                      static_cast<float>(ch) / totalDesignH));
+        const int scaledW = juce::roundToInt(edDesignW * scale_);
+        const int scaledBarH = barHeight();
+        const int scaledEdH = juce::roundToInt(edDesignH * scale_);
+        const int ox = juce::jmax(0, (cw - scaledW) / 2);
+        const int oy = juce::jmax(0, (ch - (scaledBarH + scaledEdH)) / 2);
+
+        bar_.setTransform(juce::AffineTransform());
         bar_.setBounds(0, 0, AudioBar::kDesignWidth, AudioBar::kHeight);
-        bar_.setTransform(juce::AffineTransform::scale(scale_));
-        if (editor_ != nullptr) editor_->setTopLeftPosition(0, barHeight());
+        bar_.setTransform(juce::AffineTransform::scale(scale_).translated(static_cast<float>(ox), static_cast<float>(oy)));
+        if (editor_ != nullptr)
+            editor_->setBounds(ox, oy + scaledBarH, scaledW, scaledEdH);
+        inLayout_ = false;
     }
 
 private:
     void componentMovedOrResized(juce::Component&, bool, bool wasResized) override
     {
-        if (wasResized) fitToEditor();
+        if (wasResized && !inLayout_) fitToEditor();
     }
     void fitToEditor()
     {
+        if (inLayout_) return;
+        if (auto* top = dynamic_cast<juce::ResizableWindow*>(getTopLevelComponent()); top != nullptr && top->isFullScreen())
+            return;
         const int w = editor_ != nullptr ? editor_->getWidth() : 880;
-        const int h = editor_ != nullptr ? editor_->getHeight() : 600;
+        const int h = editor_ != nullptr ? editor_->getHeight() : 728;
         scale_ = static_cast<float>(w) / static_cast<float>(AudioBar::kDesignWidth);
-        setSize(w, h + barHeight());                            // exactly the rig's size: no strip beside it
+        inLayout_ = true;
+        setSize(w, h + barHeight());                            // exactly the rig's size when dragged by corner
+        inLayout_ = false;
         resized();
     }
 
     int barHeight() const { return juce::roundToInt(static_cast<float>(AudioBar::kHeight) * scale_); }
 
     float scale_ = 1.0f;
+    bool inLayout_ = false;
     juce::StandalonePluginHolder& holder_;
     AudioBar bar_;
     std::unique_ptr<juce::AudioProcessorEditor> editor_;
@@ -552,19 +583,26 @@ class MainWindow final : public juce::DocumentWindow
 {
 public:
     explicit MainWindow(std::unique_ptr<juce::StandalonePluginHolder> h)
-        : juce::DocumentWindow("TubeForge", kBar, juce::DocumentWindow::minimiseButton | juce::DocumentWindow::closeButton),
+        : juce::DocumentWindow("TubeForge", kBar, juce::DocumentWindow::allButtons),
           holder_(std::move(h))
     {
         setUsingNativeTitleBar(true);
         content_ = std::make_unique<MainContent>(*holder_);
         setContentNonOwned(content_.get(), true);
+        setResizable(true, false);
+        setResizeLimits(528, 468, 3840, 2400);
 
         auto* props = holder_->settings.get();
         constexpr int kNone = -100000;
         const int x = props != nullptr ? props->getIntValue("windowX", kNone) : kNone;
         const int y = props != nullptr ? props->getIntValue("windowY", kNone) : kNone;
+        const int savedW = props != nullptr ? props->getIntValue("windowW", 0) : 0;
+        const int savedH = props != nullptr ? props->getIntValue("windowH", 0) : 0;
+        const bool wasMax = props != nullptr && props->getBoolValue("windowMaximised", false);
         const auto& displays = juce::Desktop::getInstance().getDisplays();
         const auto area = displays.getPrimaryDisplay()->userArea;
+        if (savedW >= 528 && savedH >= 468 && savedW <= area.getWidth() && savedH <= area.getHeight())
+            setSize(savedW, savedH);
         bool onScreen = false;
         if (x != kNone)
             for (const auto& d : displays.displays)
@@ -573,14 +611,23 @@ public:
             setTopLeftPosition(x, y);
         else
             setTopLeftPosition(area.getCentreX() - getWidth() / 2, juce::jmax(area.getY(), area.getCentreY() - getHeight() / 2));
+        if (wasMax)
+            setFullScreen(true);
     }
 
     ~MainWindow() override
     {
         if (auto* props = holder_->settings.get())
         {
-            props->setValue("windowX", getX());
-            props->setValue("windowY", getY());
+            const bool isMax = isFullScreen();
+            props->setValue("windowMaximised", isMax);
+            if (!isMax)
+            {
+                props->setValue("windowX", getX());
+                props->setValue("windowY", getY());
+                props->setValue("windowW", getWidth());
+                props->setValue("windowH", getHeight());
+            }
         }
         holder_->stopPlaying();
         clearContentComponent();

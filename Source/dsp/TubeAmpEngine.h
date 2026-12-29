@@ -144,12 +144,13 @@ struct UserToneControls
     float gateDb = -70.0f;      // -90 .. -20 dB (-90 = off)
     float outputDb = 0.0f;      // -24 .. +12 dB
     bool cabEnabled = true;
+    bool levelMatch = true;     // Match preset output loudness to stock reference (independent of manual Output/OUT)
 
     bool operator== (const UserToneControls& o) const noexcept
     {
         return inputDb == o.inputDb && gainScale == o.gainScale && tightHzOffset == o.tightHzOffset && bassDb == o.bassDb
             && midDb == o.midDb && trebleDb == o.trebleDb && presenceDb == o.presenceDb && gateDb == o.gateDb
-            && outputDb == o.outputDb && cabEnabled == o.cabEnabled;
+            && outputDb == o.outputDb && cabEnabled == o.cabEnabled && levelMatch == o.levelMatch;
     }
 };
 
@@ -628,8 +629,14 @@ public:
         if (controls_.gateDb > -88.0f)
             y *= gateGain;
 
+        // Master preset level match (applied after articulation so toneLevel sees its trained level,
+        // and before user Output/OUT controls so manual reductions always behave normally).
+        const float levelScale = (controls_.levelMatch && params_.matchedOutputGain > 1e-6f && params_.outputGain > 1e-6f)
+            ? (params_.matchedOutputGain / params_.outputGain)
+            : 1.0f;
+
         // Preserve float headroom through the cabinet/EQ and into the linked limiter.
-        return y * outputLin_;
+        return y * (levelScale * outputLin_);
     }
 
     inline float processSample(float x) noexcept

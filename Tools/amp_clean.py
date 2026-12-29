@@ -76,22 +76,23 @@ def clean_train(nam_json, x_clean, deltas, cab, steps=1500, lr=4e-4, crop_s=0.5,
                 threshold does.
     Returns (new nam_json, info)."""
     import tubforge_engine as t
+    import gpu_backend as gpu
     from scipy.ndimage import maximum_filter1d, minimum_filter1d
     torch.manual_seed(seed); rng = np.random.default_rng(seed)
     sr = int(nam_json.get("sample_rate") or 48000)
     # the teacher is always the original amp; the student may start from an earlier round's result
     teacher = t.OfficialNamWaveNet(nam_json).float(); student = t.OfficialNamWaveNet(init_json or nam_json).float()
-    dev = device if device is not None else "cpu"
+    dev = device if device is not None else torch.device("cpu")
     try:
         teacher = teacher.to(dev); student = student.to(dev)
     except Exception:
-        dev = "cpu"; teacher = teacher.to(dev); student = student.to(dev)
+        dev = torch.device("cpu"); teacher = teacher.to(dev); student = student.to(dev)
     student.train()
     theta0 = [p.detach().clone() for p in student.parameters()]
     for p in student.parameters():
         p.requires_grad_(True)
-    opt = torch.optim.Adam(student.parameters(), lr=lr)
-    sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: min(1.0, (s + 1) / 40) * (0.15 + 0.85 * 0.5 * (1 + math.cos(math.pi * min(1.0, s / steps)))))
+    opt = gpu.make_optimizer(student.parameters(), lr=lr, dev=dev)
+    lr_mult = lambda s: min(1.0, (s + 1) / 40) * (0.15 + 0.85 * 0.5 * (1 + math.cos(math.pi * min(1.0, s / max(1, steps)))))
     cab_t = torch.from_numpy(np.asarray(cab, dtype=np.float32)).flip(0).view(1, 1, -1).to(dev)
     L = int(crop_s * sr); C = cab_t.shape[-1]
     x = np.asarray(x_clean, dtype=np.float32); n = len(x)
@@ -118,13 +119,16 @@ def clean_train(nam_json, x_clean, deltas, cab, steps=1500, lr=4e-4, crop_s=0.5,
         p_ref = float((F.conv1d(teacher(lb), cab_t)[:, 0, RF - C + 1:] ** 2).mean()) + 1e-12
     n_sil = 2 if gate_w > 0.0 else 0
     use_chords = chords is not None and chord_w > 0.0 and sens_w > 0.0
+    fft_dev = dev if gpu.supports_complex_fft(dev) else torch.device("cpu")
     if use_chords:
         ch_x, ch_m = chords                                         # (N, RF + L) amp input, (N, bins) harmonic masks
-        ch_f = torch.fft.rfftfreq(CH_FFT, 1 / sr); ch_band = (ch_f >= 250) & (ch_f <= 9000)        # up to 9 kHz: real harmonics where a high-gain amp makes fizz
-        ch_win = torch.hann_window(int(0.28 * sr)); ch_a = int(0.14 * sr); ch_att = int(0.11 * sr)
+        ch_f = torch.fft.rfftfreq(CH_FFT, 1 / sr).to(fft_dev)
+        ch_band = ((ch_f >= 250) & (ch_f <= 9000))                  # up to 9 kHz: real harmonics where a high-gain amp makes fizz
+        ch_win = torch.hann_window(int(0.28 * sr), device=fft_dev); ch_a = int(0.14 * sr); ch_att = int(0.11 * sr)
         ch_spec = lambda y: torch.fft.rfft(y[:, ch_a:ch_a + len(ch_win)] * ch_win, CH_FFT).abs() ** 2
     t0 = time.time(); hist = []; hist_s = []; hist_g = []; hist_c = []; log_step = max(1, steps // 6)
     for step in range(steps):
+        opt.param_groups[0]["lr"] = lr * lr_mult(step)
         s = rng.choice(starts, size=batch)
         xb = torch.stack([xt[i - RF:i + L] for i in s])
         ng = 10 ** (rng.uniform(lo_db, hi_db, size=batch) / 20)
@@ -162,10 +166,10 @@ def clean_train(nam_json, x_clean, deltas, cab, steps=1500, lr=4e-4, crop_s=0.5,
                 hist_g.append(float(sil2))
             if use_chords:
                 ci = rng.integers(0, ch_x.shape[0], size=4)
-                cb = ch_x[ci].unsqueeze(1).to(dev); cm = ch_m[ci]
+                cb = ch_x[ci].unsqueeze(1).to(dev); cm = ch_m[ci].to(fft_dev)
                 with torch.no_grad():
-                    ct = F.conv1d(teacher(cb), cab_t)[:, 0, RF - C + 1:].to("cpu")
-                cs = F.conv1d(forward_grad(student, cb), cab_t)[:, 0, RF - C + 1:].to("cpu")
+                    ct = F.conv1d(teacher(cb), cab_t)[:, 0, RF - C + 1:].to(fft_dev)
+                cs = F.conv1d(forward_grad(student, cb), cab_t)[:, 0, RF - C + 1:].to(fft_dev)
                 Xs, Xt = ch_spec(cs), ch_spec(ct)
                 chir = 10 * torch.log10((Xs * (cm & ch_band)).sum(1) / ((Xs * (~cm & ch_band)).sum(1) + 1e-20) + 1e-20)
                 lev = (10 * torch.log10((cs ** 2).mean(-1) / (ct ** 2).mean(-1).clamp_min(1e-12))).abs().mean()
@@ -181,8 +185,8 @@ def clean_train(nam_json, x_clean, deltas, cab, steps=1500, lr=4e-4, crop_s=0.5,
         if stay > 0.0:
             loss = loss + stay * sum(((p - p0) ** 2).sum() for p, p0 in zip(student.parameters(), theta0))
         opt.zero_grad(); loss.backward()
-        torch.nn.utils.clip_grad_norm_(student.parameters(), 1.0)
-        opt.step(); sched.step()
+        gpu.clip_grad_norm_safe(student.parameters(), 1.0, dev)
+        opt.step()
         hist.append((float(e.mean()), float(eh.mean())))
         out_of_time = max_seconds > 0.0 and step >= 40 and time.time() - t0 > max_seconds     # a slow PC: stop here
         if step % log_step == 0 or step == steps - 1 or out_of_time:
@@ -306,7 +310,15 @@ def clean_amp(nam_json, di, sr, in_db, hpf_hz, mid_db, att_b, sus_t, cab_ir, ste
             log(f"[Clean amp] no chord training ({e})")
         _SETUP.clear(); _SETUP[key] = hit = (x0, deltas, cab, chords)
     x0, deltas, cab, chords = hit
-    return clean_train(nam_json, x0, deltas, cab, steps=steps, log=log, device=device, chords=chords, **kw)
+    import gpu_backend as gpu
+    try:
+        return clean_train(nam_json, x0, deltas, cab, steps=steps, log=log, device=device, chords=chords, **kw)
+    except Exception as e:
+        if gpu.is_cpu_device(device):
+            raise
+        log(f"[Clean amp] GPU training failed ({str(e)[:140]}); retrying round on CPU")
+        gpu.force_cpu(str(e)[:120])
+        return clean_train(nam_json, x0, deltas, cab, steps=steps, log=log, device=torch.device("cpu"), chords=chords, **kw)
 
 
 _CHECK_ORIG = {}        # check(): what is worked out for the ORIGINAL amp is the same in every round of a capture

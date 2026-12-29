@@ -163,12 +163,35 @@ static int runStateTest(char** argv)
 
 int main(int argc, char** argv)
 {
-    if (argc < 3 || (argc < 4 && juce::String(argv[1]) != "--reverb-test"))
+    if (argc < 3 || (argc < 4 && juce::String(argv[1]) != "--reverb-test" && juce::String(argv[1]) != "--hotkey-test"))
     {
         std::cout << "usage: TubForgeBench preset.tubforge di.wav out.wav [block] [gateDb] [cab] [passes]\n";
         return 2;
     }
     juce::ScopedJuceInitialiser_GUI juceInit;
+    if (juce::String(argv[1]) == "--hotkey-test")
+    {
+        tubforge::PresetHotkeys hk;
+        const juce::String pA = "stock:Killswitch Engage - Atonement (I Am Broken Too)";
+        const juce::String pB = "Private/Master of Puppets";
+        hk.setForPreset(pA, "F1");
+        hk.setForPreset(pB, "ctrl + 2");
+        if (hk.findPresetForKey(juce::KeyPress::createFromDescription("F1")) != pA) return 91;
+        if (hk.findPresetForKey(juce::KeyPress::createFromDescription("ctrl + 2")) != pB) return 92;
+        // Reassigning F1 to private preset B must cleanly vacate pA
+        const auto replaced = hk.setForPreset(pB, "F1");
+        if (replaced != pA) return 93;
+        if (hk.getForPreset(pA).isNotEmpty()) return 94;
+        if (hk.findPresetForKey(juce::KeyPress::createFromDescription("F1")) != pB) return 95;
+        // Reload from disk into a fresh PresetHotkeys instance
+        tubforge::PresetHotkeys hk2;
+        if (hk2.findPresetForKey(juce::KeyPress::createFromDescription("F1")) != pB) return 96;
+        if (!hk2.isNextKey(juce::KeyPress::createFromDescription("alt + cursor right"))) return 97;
+        hk2.setForPreset(pB, {});
+        if (hk2.getForPreset(pB).isNotEmpty()) return 98;
+        std::cout << "Preset hotkeys (stock, private, reassignment, reload, clear) passed\n";
+        return 0;
+    }
     if (juce::String(argv[1])=="--voice-test")
     {
         TubForgeAudioProcessor p;
@@ -517,6 +540,10 @@ int main(int argc, char** argv)
     };
     setParam("gateDb", gateDb);
     setParam("cabEnabled", cab ? 1.0f : 0.0f);
+    if (const auto lm = juce::SystemStats::getEnvironmentVariable("TF_LEVEL_MATCH", {}); lm.isNotEmpty())
+        setParam("levelMatch", lm.getIntValue() != 0 ? 1.0f : 0.0f);
+    if (const auto mo = juce::SystemStats::getEnvironmentVariable("TF_MASTER_OUT", {}); mo.isNotEmpty())
+        setParam("masterOut", mo.getFloatValue());
     // TF_SMARTGATE=0/1 switches the Smart Gate (default: the plugin's own default); TF_SG_THRESHOLD, TF_SG_DEPTH set it
     if (const auto sg = juce::SystemStats::getEnvironmentVariable("TF_SMARTGATE", {}); sg.isNotEmpty())
         setParam("sgOn", sg.getIntValue() != 0 ? 1.0f : 0.0f);

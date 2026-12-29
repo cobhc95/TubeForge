@@ -14,9 +14,10 @@ TubForgeAudioProcessor::TubForgeAudioProcessor()
 {
     for(auto* param:getParameters())
         if(auto* q=dynamic_cast<juce::RangedAudioParameter*>(param))
-            if(q->paramID!="outputDb" && q->paramID!="masterOut") apvts.addParameterListener(q->paramID,this);
+            if(q->paramID!="outputDb" && q->paramID!="masterOut" && q->paramID!="levelMatch") apvts.addParameterListener(q->paramID,this);
     mainInput_=apvts.getRawParameterValue("masterIn");
     mainOutput_=apvts.getRawParameterValue("masterOut");
+    levelMatchRef_=apvts.getRawParameterValue("levelMatch");
     formatManager_.registerBasicFormats();
     gateRefs_ = std::make_unique<tubforge::gateparams::Refs>(apvts);
     int k = 0;
@@ -82,7 +83,7 @@ TubForgeAudioProcessor::~TubForgeAudioProcessor()
 {
     for(auto* param:getParameters())
         if(auto* q=dynamic_cast<juce::RangedAudioParameter*>(param))
-            if(q->paramID!="outputDb" && q->paramID!="masterOut") apvts.removeParameterListener(q->paramID,this);
+            if(q->paramID!="outputDb" && q->paramID!="masterOut" && q->paramID!="levelMatch") apvts.removeParameterListener(q->paramID,this);
     shuttingDown_.store(true);
     worker_.removeAllJobs(true, 15000);
     if (captureThread_.joinable())
@@ -115,6 +116,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout TubForgeAudioProcessor::crea
         juce::ParameterID("outputDb", 1), "Output", juce::NormalisableRange<float>(-24.0f, 12.0f, 0.1f), -2.5f));   // 2.5 dB under the captured level, so the limiter rarely has to act
     params.push_back(std::make_unique<juce::AudioParameterBool>(
         juce::ParameterID("cabEnabled", 1), "Cab IR", true));
+    params.push_back(std::make_unique<juce::AudioParameterBool>(
+        juce::ParameterID("levelMatch", 1), "Match level", true));
     params.push_back(std::make_unique<juce::AudioParameterBool>(
         juce::ParameterID("limiter", 1), "Limiter", false));
     tubforge::gateparams::add(params, false);          // Gate tab: off in a new TubeForge (the trained amp is quiet by itself)
@@ -327,6 +330,7 @@ void TubForgeAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
     ctrl.gateDb = ampRefs_[7]->load();
     ctrl.outputDb = ampRefs_[8]->load();
     ctrl.cabEnabled = ampRefs_[9]->load() > 0.5f;
+    ctrl.levelMatch = levelMatchRef_ == nullptr || levelMatchRef_->load() > 0.5f;
     if (!(ctrl == lastControls_))
     {
         ampEngine_.setUserControls(ctrl);
@@ -345,6 +349,7 @@ void TubForgeAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
         ctrlR.gateDb = ampRefsR_[7]->load();
         ctrlR.outputDb = ampRefsR_[8]->load();
         ctrlR.cabEnabled = ampRefsR_[9]->load() > 0.5f;
+        ctrlR.levelMatch = ctrl.levelMatch;
         if (!(ctrlR == lastControlsR_))
         {
             ampEngineR_.setUserControls(ctrlR);
@@ -1002,8 +1007,9 @@ void TubForgeAudioProcessor::setSelection(double startSec, double endSec, bool b
 
 juce::File TubForgeAudioProcessor::findPython(const juce::File& root)
 {
-    // prefer the GPU environment (DirectML amp renders, automatic CPU fallback inside the engine)
-    auto pyExe = root.getChildFile(".venv_gpu/Scripts/python.exe");
+    // prefer a CUDA environment (NVIDIA), then GPU/DirectML (AMD/NVIDIA/Intel), then generic venv or bundled runtime
+    auto pyExe = root.getChildFile(".venv_cuda/Scripts/python.exe");
+    if (!pyExe.existsAsFile()) pyExe = root.getChildFile(".venv_gpu/Scripts/python.exe");
     if (!pyExe.existsAsFile()) pyExe = root.getChildFile(".venv/Scripts/python.exe");
     if (!pyExe.existsAsFile()) pyExe = root.getChildFile(".venv/bin/python");
     if (!pyExe.existsAsFile()) pyExe = root.getChildFile("python/python.exe");      // setup / portable download
@@ -1165,7 +1171,7 @@ static juce::String uniquePresetName(juce::String base)
             return n;
 }
 
-void TubForgeAudioProcessor::startCapture(tubforge::TargetMode mode, bool fastEngine)
+void TubForgeAudioProcessor::startCapture(tubforge::TargetMode mode, bool fastEngine, bool matchStockLevel)
 {
     if (isCapturing_.load()) return;
     playPreview(kPreviewNone);                  // a capture stops both previews
@@ -1221,7 +1227,7 @@ void TubForgeAudioProcessor::startCapture(tubforge::TargetMode mode, bool fastEn
 
     captureThread_ = std::thread([this, di = std::move(diCopy), tgt = std::move(targetCopy),
                                   diFile = diFileCopy, tgtFile = targetFileCopy, isLiveRec,
-                                  mode, fastEngine, targetName, hasSel, selS, selE]() mutable {
+                                  mode, fastEngine, matchStockLevel, targetName, hasSel, selS, selE]() mutable {
         auto setStatus = [this](float p, const juce::String& s) {
             captureProgress_.store(p);
             std::lock_guard<std::mutex> sl(statusMutex_);
@@ -1290,6 +1296,7 @@ void TubForgeAudioProcessor::startCapture(tubforge::TargetMode mode, bool fastEn
                 args.add(outSource.getFullPathName());
                 args.add("--source-name");
                 args.add(plannedName);
+                args.add(matchStockLevel ? "--match-level" : "--no-match-level");
 
                 setStatus(0.03f, "Starting the capture engine...");
                 juce::ChildProcess proc;
@@ -1388,6 +1395,11 @@ void TubForgeAudioProcessor::startCapture(tubforge::TargetMode mode, bool fastEn
         {
             result.cabModelName = "2048-Tap Minimum-Phase Tone-Match Cab";
             tubforge::fitCabToRate(result, hostRate_.load());
+            const std::array<float, 6> zeroEq {};
+            const float matched = calibratePresetOutputGain(result, 0, 0.35f, 0.5f, 0.5f, zeroEq, nullptr);
+            result.params.matchedOutputGain = matched;
+            if (matchStockLevel)
+                result.params.outputGain = matched;
             {
                 std::lock_guard<std::mutex> pl(profileMutex_);
                 inputMatch.reset();
@@ -1510,6 +1522,8 @@ juce::var TubForgeAudioProcessor::profileToJson(const tubforge::AmpCaptureProfil
     obj->setProperty("sag", p.params.sag);
     obj->setProperty("interStageLpfHz", p.params.interStageLpfHz);
     obj->setProperty("outputGain", p.params.outputGain);
+    if (p.params.matchedOutputGain > 1e-6f)
+        obj->setProperty("matchedOutputGain", p.params.matchedOutputGain);
 
     juce::Array<juce::var> irArr;
     for (float v : p.cabIr) irArr.add(v);
@@ -1751,6 +1765,10 @@ bool TubForgeAudioProcessor::jsonToProfile(const juce::var& v, tubforge::AmpCapt
     out.params.sag = static_cast<float>(obj->getProperty("sag"));
     out.params.interStageLpfHz = static_cast<float>(obj->getProperty("interStageLpfHz"));
     out.params.outputGain = static_cast<float>(obj->getProperty("outputGain"));
+    if (obj->hasProperty("matchedOutputGain"))
+        out.params.matchedOutputGain = static_cast<float>(obj->getProperty("matchedOutputGain"));
+    else
+        out.params.matchedOutputGain = 0.0f;
 
     if (auto* irArr = obj->getProperty("cabIr").getArray())
     {
@@ -2671,7 +2689,7 @@ bool TubForgeAudioProcessor::saveProfileToFile(const juce::File& file) const
     auto* params=new juce::DynamicObject();
     for (auto* param:getParameters())
         if (auto* q=dynamic_cast<juce::RangedAudioParameter*>(param))
-            if(q->paramID!="masterIn" && q->paramID!="masterOut") params->setProperty(q->paramID,q->getValue());
+            if(q->paramID!="masterIn" && q->paramID!="masterOut" && q->paramID!="levelMatch") params->setProperty(q->paramID,q->getValue());
     profile.getDynamicObject()->setProperty("fixedInputTrimDb",inputMatch.trim.load());
     profile.getDynamicObject()->setProperty("inputReferenceDb",inputMatch.reference.load());
     profile.getDynamicObject()->setProperty("rigParameters",juce::var(params));
@@ -2692,7 +2710,7 @@ bool TubForgeAudioProcessor::loadProfileFromFile(const juce::File& file)
     if (auto* settings=parsed["rigParameters"].getDynamicObject())
     {
         for (const auto& item:settings->getProperties())
-            if (item.name.toString() != "stereoMode")
+            if (item.name.toString() != "stereoMode" && item.name.toString() != "levelMatch")
                 if (auto* q=apvts.getParameter(item.name.toString()))
                     q->setValueNotifyingHost(juce::jlimit(0.f,1.f,float(item.value)));
     }
@@ -2719,11 +2737,35 @@ bool TubForgeAudioProcessor::loadProfileFromFile(const juce::File& file)
         }
     }
     tubforge::fitCabToRate(loaded, hostRate_.load());
+    {
+        const int drv = driveOn_->load() > 0.5f ? juce::roundToInt(rig_.refs[0]->load()) : 0;
+        const float pg = rig_.refs[1]->load(), pt = rig_.refs[2]->load(), pl = rig_.refs[3]->load();
+        std::array<float, 6> eqDb {};
+        std::array<float, 32> eq32Db {};
+        const bool eqActive = rig_.refs[7]->load() > 0.5f;
+        if (eqActive)
+        {
+            for (size_t i = 0; i < 6; ++i) eqDb[i] = rig_.refs[8 + i]->load();
+            for (size_t i = 0; i < 32; ++i) eq32Db[i] = rig_.eq32Refs[i] ? rig_.eq32Refs[i]->load() : 0.0f;
+        }
+        loaded.params.matchedOutputGain = calibratePresetOutputGain(loaded, drv, pg, pt, pl, eqDb, eqActive ? &eq32Db : nullptr);
+    }
     tubforge::AmpCaptureProfile loadedR = loaded;
     bool customR = false;
     if (parsed.hasProperty("rightProfile") && jsonToProfile(parsed["rightProfile"], loadedR))
     {
         tubforge::fitCabToRate(loadedR, hostRate_.load());
+        const int drvR = driveOnR_->load() > 0.5f ? juce::roundToInt(rigR_.refs[0]->load()) : 0;
+        const float pgR = rigR_.refs[1]->load(), ptR = rigR_.refs[2]->load(), plR = rigR_.refs[3]->load();
+        std::array<float, 6> eqDbR {};
+        std::array<float, 32> eq32DbR {};
+        const bool eqActiveR = rigR_.refs[7]->load() > 0.5f;
+        if (eqActiveR)
+        {
+            for (size_t i = 0; i < 6; ++i) eqDbR[i] = rigR_.refs[8 + i]->load();
+            for (size_t i = 0; i < 32; ++i) eq32DbR[i] = rigR_.eq32Refs[i] ? rigR_.eq32Refs[i]->load() : 0.0f;
+        }
+        loadedR.params.matchedOutputGain = calibratePresetOutputGain(loadedR, drvR, pgR, ptR, plR, eqDbR, eqActiveR ? &eq32DbR : nullptr);
         customR = true;
     }
     {
@@ -2756,6 +2798,209 @@ bool TubForgeAudioProcessor::loadProfileFromFile(const juce::File& file)
         currentPresetName_.clear();
         captureStatus_ = "Loaded: " + juce::String(loaded.useOfficialNam && loaded.officialNam.valid ? loaded.officialNam.modelName : loaded.name);
     }
+    return true;
+}
+
+float TubForgeAudioProcessor::calibratePresetOutputGain(const tubforge::AmpCaptureProfile& prof, int driveModel,
+                                                        float pedalGain, float pedalTone, float pedalLevel,
+                                                        const std::array<float, 6>& eqDb,
+                                                        const std::array<float, 32>* eq32Db)
+{
+    const float baseGain = prof.params.outputGain > 1e-6f ? prof.params.outputGain : 1.0f;
+    if (!prof.valid && !prof.useOfficialNam)
+        return baseGain;
+
+    constexpr double kSr = 48000.0;
+    constexpr int kTotal = 19200; // 400 ms (4 power chords x 100 ms): full-spectrum guitar DI probe
+    constexpr int kSkip = 2400;   // skip 50 ms startup transient
+    constexpr float kStockMatchOutRms = 0.205f;
+
+    tubforge::AmpCaptureProfile probe = prof;
+    probe.params.matchedOutputGain = 0.0f;
+    tubforge::fitCabToRate(probe, kSr);
+
+    tubforge::TubeAmpEngine eng;
+    eng.prepare(kSr);
+    eng.setProfile(probe);
+    tubforge::UserToneControls ctrl;
+    ctrl.gateDb = -90.0f;
+    ctrl.outputDb = 0.0f;
+    ctrl.cabEnabled = true;
+    ctrl.levelMatch = false;
+    eng.setUserControls(ctrl);
+
+    tubforge::DriveStage drv;
+    drv.set(kSr, driveModel, pedalGain, pedalTone, pedalLevel);
+    std::array<tubforge::Biquad, 6> eq {};
+    constexpr double kEqHz[6] = { 100.0, 250.0, 800.0, 2000.0, 5000.0, 8000.0 };
+    bool anyEq = false;
+    for (size_t i = 0; i < 6; ++i)
+    {
+        if (std::abs(eqDb[i]) >= 0.05f)
+        {
+            eq[i].setPeaking(kSr, kEqHz[i], 1.1, eqDb[i]);
+            anyEq = true;
+        }
+    }
+    std::array<tubforge::Biquad, 32> eq32 {};
+    std::array<int, 32> eq32Active {};
+    int eq32ActiveCount = 0;
+    if (eq32Db != nullptr)
+    {
+        for (int i = 0; i < 32; ++i)
+        {
+            const float g = (*eq32Db)[static_cast<size_t>(i)];
+            if (std::abs(g) >= 0.05f)
+            {
+                eq32[static_cast<size_t>(i)].setPeaking(kSr, std::min(0.46 * kSr, tubforge::RigEffects::kEq32Hz[i]),
+                                                        tubforge::RigEffects::kEq32Q[i], g);
+                eq32Active[static_cast<size_t>(eq32ActiveCount++)] = i;
+            }
+        }
+    }
+
+    // Build 4-chord full-spectrum electric guitar DI probe (E5, A5, G5, D5) matching real humbucker DI
+    // spectral balance (100 Hz..5.5 kHz) and RMS (-28.4 dBFS) so cab resonances & pre-HPFs average out.
+    std::vector<float> buf(static_cast<size_t>(kTotal), 0.0f);
+    constexpr double kTwoPi = 6.28318530717958647692;
+    constexpr double kChords[4][3] = {
+        {  82.41, 123.47, 164.81 }, // E5
+        { 110.00, 164.81, 220.00 }, // A5
+        {  98.00, 146.83, 196.00 }, // G5
+        { 146.83, 220.00, 293.66 }  // D5
+    };
+    constexpr int kChordLen = kTotal / 4;
+    for (int i = 0; i < kTotal; ++i)
+    {
+        const int c = std::min(3, i / kChordLen);
+        const int local = i - c * kChordLen;
+        const double t = static_cast<double>(i) / kSr;
+        const double tl = static_cast<double>(local) / kSr;
+        const double pick = 0.55 + 1.45 * std::exp(-tl / 0.018);
+        const double env = pick * std::exp(-tl / 0.22);
+        double s = 0.0;
+        for (int n = 0; n < 3; ++n)
+        {
+            const double f0 = kChords[c][n];
+            for (int h = 1; h <= 20; ++h)
+            {
+                const double fh = f0 * h;
+                if (fh > 5500.0) break;
+                const double amp = 1.0 / std::pow(static_cast<double>(h), 0.92);
+                const double phase = 0.73 * h + 1.9 * n + 0.4 * c;
+                s += amp * std::sin(kTwoPi * fh * t + phase);
+            }
+        }
+        buf[static_cast<size_t>(i)] = static_cast<float>(0.012 * env * s);
+    }
+    if (driveModel > 0)
+        for (auto& s : buf) s = drv.process(s);
+
+    eng.processBlock(buf.data(), buf.data(), kTotal);
+
+    if (anyEq)
+    {
+        for (auto& s : buf)
+            for (size_t i = 0; i < 6; ++i)
+                if (std::abs(eqDb[i]) >= 0.05f) s = eq[i].process(s);
+    }
+    if (eq32ActiveCount > 0)
+    {
+        for (auto& s : buf)
+            for (int k = 0; k < eq32ActiveCount; ++k)
+                s = eq32[static_cast<size_t>(eq32Active[static_cast<size_t>(k)])].process(s);
+    }
+
+    // Band-limit RMS measurement to 100 Hz..4.2 kHz (core perceived guitar body/presence band)
+    // so sub-bass rumble or un-cut 5-16 kHz air bands do not skew loudness matching.
+    tubforge::Biquad measHpf, measLpf;
+    measHpf.setHighPass(kSr, 100.0, 0.7071);
+    measLpf.setLowPass(kSr, 4200.0, 0.7071);
+    double sumSq = 0.0;
+    for (int i = 0; i < kTotal; ++i)
+    {
+        const double y = static_cast<double>(measLpf.process(measHpf.process(buf[static_cast<size_t>(i)])));
+        if (i >= kSkip && std::isfinite(y))
+            sumSq += y * y;
+    }
+    const double rms = std::sqrt(sumSq / static_cast<double>(kTotal - kSkip) + 1e-12);
+    if (rms < 1e-5)
+        return baseGain;
+
+    const float scale = juce::jlimit(0.125f, 12.0f, static_cast<float>(kStockMatchOutRms / rms));
+    return juce::jlimit(0.05f, 16.0f, baseGain * scale);
+}
+
+float TubForgeAudioProcessor::getLevelMatchOffsetDb() const
+{
+    std::lock_guard<std::mutex> lock(profileMutex_);
+    if (activeProfile_.params.matchedOutputGain > 1e-6f && activeProfile_.params.outputGain > 1e-6f)
+        return juce::Decibels::gainToDecibels(activeProfile_.params.matchedOutputGain / activeProfile_.params.outputGain);
+    return 0.0f;
+}
+
+bool TubForgeAudioProcessor::applyMatchedLevelToCurrentPreset(juce::String& outMessage)
+{
+    auto prof = getActiveProfileCopy(0);
+    if (!prof.valid && !prof.useOfficialNam)
+    {
+        outMessage = "Load a preset first.";
+        return false;
+    }
+    const int drv = driveOn_->load() > 0.5f ? juce::roundToInt(rig_.refs[0]->load()) : 0;
+    const float pg = rig_.refs[1]->load(), pt = rig_.refs[2]->load(), pl = rig_.refs[3]->load();
+    std::array<float, 6> eqDb {};
+    std::array<float, 32> eq32Db {};
+    const bool eqActive = rig_.refs[7]->load() > 0.5f;
+    if (eqActive)
+    {
+        for (size_t i = 0; i < 6; ++i) eqDb[i] = rig_.refs[8 + i]->load();
+        for (size_t i = 0; i < 32; ++i) eq32Db[i] = rig_.eq32Refs[i] ? rig_.eq32Refs[i]->load() : 0.0f;
+    }
+    const float matched = calibratePresetOutputGain(prof, drv, pg, pt, pl, eqDb, eqActive ? &eq32Db : nullptr);
+    const float prev = prof.params.outputGain > 1e-6f ? prof.params.outputGain : 1.0f;
+    const float shiftDb = juce::Decibels::gainToDecibels(matched / prev);
+    prof.params.outputGain = matched;
+    prof.params.matchedOutputGain = matched;
+    if (prof.articulation.toneMedianDb != 0.0f)
+        prof.articulation.toneMedianDb += shiftDb;
+    {
+        std::lock_guard<std::mutex> lock(profileMutex_);
+        activeProfile_.params.outputGain = matched;
+        activeProfile_.params.matchedOutputGain = matched;
+        activeProfile_.articulation.toneMedianDb = prof.articulation.toneMedianDb;
+    }
+    markProfileChanged(0);
+
+    // If a user preset is active, update its outputGain & matchedOutputGain directly in-place on disk
+    // while keeping all original metadata/fields intact.
+    const auto key = getCurrentPresetName();
+    if (key.isNotEmpty())
+    {
+        const auto file = resolvePreset(key);
+        const auto mine = getPresetsDirectory();
+        if (file.existsAsFile() && mine.isDirectory() && file.isAChildOf(mine))
+        {
+            auto parsed = juce::JSON::parse(file.loadFileAsString());
+            if (auto* obj = parsed.getDynamicObject())
+            {
+                if (!obj->hasProperty("rawOutputGain"))
+                    obj->setProperty("rawOutputGain", prev);
+                obj->setProperty("outputGain", matched);
+                obj->setProperty("matchedOutputGain", matched);
+                if (prof.articulation.toneMedianDb != 0.0f)
+                    obj->setProperty("toneLevelMedianDb", prof.articulation.toneMedianDb);
+                if (file.replaceWithText(juce::JSON::toString(parsed, false)))
+                {
+                    outMessage = "Level matched (" + juce::String(shiftDb >= 0 ? "+" : "") + juce::String(shiftDb, 1)
+                               + " dB) and saved to " + file.getFileNameWithoutExtension() + ".";
+                    return true;
+                }
+            }
+        }
+    }
+    outMessage = "Level matched (" + juce::String(shiftDb >= 0 ? "+" : "") + juce::String(shiftDb, 1)
+               + " dB) in session. Press Save to store a personal copy.";
     return true;
 }
 
@@ -3135,6 +3380,22 @@ bool TubForgeAudioProcessor::applyVoiceToChannel(const tubforge::AmpCaptureProfi
         for (int i = 0; i < 32; ++i)
             p.matchedEq32[size_t(i)] = juce::jlimit(-12.f, 12.f, float((*eq32Arr)[i]));
 
+    // Calibrate matched output gain for this voice (so switching Average / Left / Right / Stereo stays level-matched)
+    {
+        const auto& rfx = (channel == 1) ? rigR_ : rig_;
+        const bool dOn = (channel == 1 ? driveOnR_->load() : driveOn_->load()) > 0.5f;
+        int drv = dOn ? juce::roundToInt(rfx.refs[0]->load()) : 0;
+        float pg = rfx.refs[1]->load(), pt = rfx.refs[2]->load(), pl = rfx.refs[3]->load();
+        if (dOn && item.hasProperty("rigDrive")) drv = juce::roundToInt(float(item["rigDrive"]));
+        if (item.hasProperty("pedalGain"))  pg = float(item["pedalGain"]);
+        if (item.hasProperty("pedalTone"))  pt = float(item["pedalTone"]);
+        if (item.hasProperty("pedalLevel")) pl = float(item["pedalLevel"]);
+        std::array<float, 6> eqDb {};
+        if (!hasVoiceEq32 && gains && gains->size() >= 6)
+            for (int i = 0; i < 6; ++i) eqDb[size_t(i)] = juce::jlimit(-12.f, 12.f, float((*gains)[i]));
+        p.params.matchedOutputGain = calibratePresetOutputGain(p, drv, pg, pt, pl, eqDb, hasVoiceEq32 ? &p.matchedEq32 : nullptr);
+    }
+
     {
         std::lock_guard<std::mutex> lock(profileMutex_);
         if (channel == 0 && activeProfile_.matchVoices != src.matchVoices) return false;
@@ -3160,6 +3421,7 @@ bool TubForgeAudioProcessor::applyVoiceToChannel(const tubforge::AmpCaptureProfi
             dst.matchedSpectrumDb = p.matchedSpectrumDb;
             dst.matchedEq32 = p.matchedEq32;
             dst.hasMatchedEq32 = p.hasMatchedEq32;
+            dst.params.matchedOutputGain = p.params.matchedOutputGain;
             voiceCabDirty_.store(true);
         }
         profileGen_.fetch_add(1);

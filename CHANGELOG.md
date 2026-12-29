@@ -1,5 +1,13 @@
 # TubeForge changelog
 
+## 0.2.6
+
+- **Master Preset Level Matching:** Add a **Match level** toggle (enabled by default, with explanatory tooltip) that automatically aligns the output loudness across all stock and personal presets (including Mono, Left/Right voices, and Stereo Dual-Rig) while keeping manual `Output` and `OUT` volume controls working normally. Also adds a capture-time **Match output to stock presets** option and an in-panel **Match & overwrite current preset** action in **Match song**.
+- **Working Standalone Maximize Button:** Enable the native Windows maximize button and resizable scaling (up to `4×`, supporting both Mono and Stereo heights) in the standalone app, restoring window position, size, and maximized state across launches.
+- **Per-Preset & Stepping Hotkeys:** Assign custom keyboard shortcuts to any stock or personal preset (via **Key** beside the preset box or **Hotkey** in **Library**), persisted in `Documents\TubeForge\Settings\PresetHotkeys.json`, plus `Alt+Left` / `Alt+Right` prev/next preset stepping.
+- **GPU Acceleration Overhaul (AMD DirectML + NVIDIA CUDA/DirectML + CPU Fallback):** Add unified GPU detection (`gpu_backend.py`) that prioritizes CUDA with VRAM ranking + smoke test, ranks discrete AMD/NVIDIA/Intel DirectML adapters over integrated graphics/WARP, introduces `DmlSafeAdam` (zero `aten::lerp` CPU fallbacks across `amp_neural_match.py`, `amp_clean.py`, `amp_finetune.py`, and `amp_from_take.py`), enables `use_directml=True` for BS-RoFormer-SW stem separation with automatic CPU retry, adds GPU chunk-size backoff, and reports the active compute device in the capture progress bar.
+- **New Stock Presets:** Bundle Metallica (*Master of Puppets*) and Children of Bodom (*Hate Crew Deathroll – Needled 24/7*) as stock presets (preset rigs only, no source audio files), level-matched to the rest of the stock bank.
+
 ## 0.2.5
 
 - **Stereo Dual-Rig Mode (Split-and-Merge Pedalboard):** Add a **Mono / Stereo** toggle next to the preset/voice selector (Mono default). Switching to Stereo keeps **one shared centered Smart Gate** that splits via colored `L` (orange) and `R` (cyan) arrows into two parallel independent `Drive → Neural Amp → Cabinet → 32-Band Match EQ` chains, which merge back into **one shared centered Stereo Convolution Reverb** and **one shared Stereo Limiter**, with full independent amp/cabinet browsing and `.nam`/`.wav` import on either row.

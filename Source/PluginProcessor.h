@@ -106,7 +106,12 @@ public:
     // Tone capture (the neural engine; the fast C++ matcher only when the Python engine is missing)
     // mode: what the song is (Auto detects it).  fastEngine: the built-in C++ matcher (seconds) instead of the
     // neural engine (minutes); the fast matcher is also used when the neural engine cannot be found.
-    void startCapture(tubforge::TargetMode mode = tubforge::TargetMode::Auto, bool fastEngine = false);
+    void startCapture(tubforge::TargetMode mode = tubforge::TargetMode::Auto, bool fastEngine = false, bool matchStockLevel = true);
+    // Measures the currently loaded preset through the active signal chain, aligns its output gain to the stock
+    // reference loudness, updates the active profile, and overwrites the preset file on disk if it is a personal preset.
+    bool applyMatchedLevelToCurrentPreset(juce::String& outMessage);
+    // dB offset currently applied by the master level-match toggle for the active preset (0 when already matched).
+    float getLevelMatchOffsetDb() const;
     // Runs today's engine again on a preset's kept source (its DI, the part of the song, the separated guitar) and
     // saves the result beside it as "<name> retrained".  Progress and result show as the capture status.
     void startRetrain(const juce::String& presetName);
@@ -255,6 +260,11 @@ private:
     int savedMonoVoice_ = 0;
     bool rightCustomized_ = false;
     std::array<std::atomic<float>*, 10> ampRefs_ {}, ampRefsR_ {}; // the amp's knobs, in UserToneControls order (looked up once)
+    std::atomic<float>* levelMatchRef_ = nullptr;
+    static float calibratePresetOutputGain(const tubforge::AmpCaptureProfile& prof, int driveModel,
+                                           float pedalGain, float pedalTone, float pedalLevel,
+                                           const std::array<float, 6>& eqDb,
+                                           const std::array<float, 32>* eq32Db = nullptr);
     tubforge::UserToneControls lastControls_, lastControlsR_;      // what each amp engine was last given
     std::atomic<float> presetGateRange_ { 0.0f };               // Smart Gate range the loaded capture asks for (0 = standard)
 

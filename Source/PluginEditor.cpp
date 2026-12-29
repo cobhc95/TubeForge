@@ -375,12 +375,13 @@ TubForgeAudioProcessorEditor::TubForgeAudioProcessorEditor(TubForgeAudioProcesso
     : AudioProcessorEditor(&p), processor_(p), view_(p)
 {
     viewH_ = view_.desiredViewHeight();
+    getProperties().set("designH", viewH_);
     addAndMakeVisible(view_);
     view_.setBounds(0, 0, kViewW, viewH_);
     view_.onViewHeightChanged = [this](int newH) { updateViewHeight(newH); };
-    // 60 % to 200 % of the designed size, always in its proportions; the host's window edge and the corner both resize
+    // 60 % to 400 % of the designed size, always in its proportions; supports high-DPI and maximised windows
     setResizable(true, true);
-    setResizeLimits(kViewW * 6 / 10, viewH_ * 6 / 10, kViewW * 2, viewH_ * 2);
+    setResizeLimits(kViewW * 6 / 10, viewH_ * 6 / 10, kViewW * 4, viewH_ * 4);
     if (auto* c = getConstrainer()) c->setFixedAspectRatio(static_cast<double>(kViewW) / viewH_);
     const double scale = juce::jlimit(0.6, 2.0, static_cast<double>(processor_.apvts.state.getProperty("uiScale", 1.0)));
     setSize(juce::roundToInt(kViewW * scale), juce::roundToInt(viewH_ * scale));
@@ -389,19 +390,30 @@ TubForgeAudioProcessorEditor::TubForgeAudioProcessorEditor(TubForgeAudioProcesso
 void TubForgeAudioProcessorEditor::updateViewHeight(int newH)
 {
     if (newH == viewH_) return;
-    const double scale = juce::jlimit(0.6, 2.0, static_cast<double>(getWidth()) / static_cast<double>(kViewW));
+    const double scale = juce::jlimit(0.6, 4.0, static_cast<double>(getWidth()) / static_cast<double>(kViewW));
     viewH_ = newH;
+    getProperties().set("designH", viewH_);
     view_.setBounds(0, 0, kViewW, viewH_);
-    setResizeLimits(kViewW * 6 / 10, viewH_ * 6 / 10, kViewW * 2, viewH_ * 2);
+    setResizeLimits(kViewW * 6 / 10, viewH_ * 6 / 10, kViewW * 4, viewH_ * 4);
     if (auto* c = getConstrainer()) c->setFixedAspectRatio(static_cast<double>(kViewW) / viewH_);
     setSize(juce::roundToInt(kViewW * scale), juce::roundToInt(viewH_ * scale));
 }
 
+void TubForgeAudioProcessorEditor::paint(juce::Graphics& g)
+{
+    g.fillAll(kBgDark);
+}
+
 void TubForgeAudioProcessorEditor::resized()
 {
-    const float scale = static_cast<float>(getWidth()) / static_cast<float>(kViewW);
-    view_.setTransform(juce::AffineTransform::scale(scale));
-    processor_.apvts.state.setProperty("uiScale", scale, nullptr);          // reopens at the same size
+    const float sx = static_cast<float>(getWidth()) / static_cast<float>(kViewW);
+    const float sy = static_cast<float>(getHeight()) / static_cast<float>(viewH_);
+    const float scale = juce::jmax(0.55f, juce::jmin(sx, sy));
+    const float tx = (static_cast<float>(getWidth()) - static_cast<float>(kViewW) * scale) * 0.5f;
+    const float ty = (static_cast<float>(getHeight()) - static_cast<float>(viewH_) * scale) * 0.5f;
+    view_.setTransform(juce::AffineTransform::scale(scale).translated(tx, ty));
+    if (scale <= 2.0f)
+        processor_.apvts.state.setProperty("uiScale", scale, nullptr);      // reopens at the same size
 }
 
 TubForgeMainView::TubForgeMainView(TubForgeAudioProcessor& p)
@@ -484,12 +496,15 @@ TubForgeMainView::TubForgeMainView(TubForgeAudioProcessor& p)
     styleBtn(captureBtn_, kAccentOrange);
     styleBtn(savePresetBtn_, juce::Colour(0xff242b38));
     styleBtn(loadPresetBtn_, juce::Colour(0xff242b38));
+    styleBtn(presetHotkeyBtn_, juce::Colour(0xff242b38));
+    styleBtn(captureSaveLevelBtn_, juce::Colour(0xff242b38));
     styleBtn(importGear_, juce::Colour(0xff242b38));
 
     addAndMakeVisible(browseDiBtn_);
     addAndMakeVisible(recordDiBtn_);
     addAndMakeVisible(browseTargetBtn_);
     addAndMakeVisible(presetBox_);
+    addAndMakeVisible(presetHotkeyBtn_);
     addAndMakeVisible(voiceBox_);
     voiceBox_.addItem("Average",1);
     voiceBox_.addItem("Left",2);
@@ -517,12 +532,43 @@ TubForgeMainView::TubForgeMainView(TubForgeAudioProcessor& p)
         resized();
     };
     addAndMakeVisible(captureBtn_);
+    addChildComponent(captureMatchLevel_);
+    addChildComponent(captureSaveLevelBtn_);
     addAndMakeVisible(savePresetBtn_);
     addAndMakeVisible(loadPresetBtn_);
+    addAndMakeVisible(levelMatchToggle_);
     addAndMakeVisible(importGear_);
     addAndMakeVisible(cabToggle_);
     addAndMakeVisible(limiterToggle_);
     addAndMakeVisible(settingsRow_);
+
+    captureMatchLevel_.setToggleState(true, juce::dontSendNotification);
+    captureMatchLevel_.setColour(juce::ToggleButton::textColourId, kTextPrimary);
+    captureMatchLevel_.setColour(juce::ToggleButton::tickColourId, kAccentOrange);
+    captureMatchLevel_.setTooltip("When checked, the captured preset is saved already matched to the stock presets' loudness.");
+    captureSaveLevelBtn_.setTooltip("Match the currently loaded preset to the stock output level and overwrite it on disk (for personal presets).");
+    captureSaveLevelBtn_.onClick = [this] { bakeCurrentPresetLevel(); };
+
+    levelMatchToggle_.setColour(juce::ToggleButton::textColourId, kTextPrimary);
+    levelMatchToggle_.setColour(juce::ToggleButton::tickColourId, kAccentOrange);
+    levelMatchToggle_.setTooltip("Automatically matches the output volume of all presets (stock and personal) so they sound roughly the same loudness when switching. Manual Output / OUT volume controls still work normally.");
+    levelMatchAtt_ = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
+        processor_.apvts, "levelMatch", levelMatchToggle_);
+
+    presetHotkeyBtn_.setTooltip("Assign a keyboard shortcut to the current preset (stock or personal). Alt+Left / Alt+Right steps through presets.");
+    presetHotkeyBtn_.onClick = [this] {
+        const auto key = processor_.getCurrentPresetName();
+        if (key.isEmpty())
+        {
+            gearNotice_ = "Select or save a preset first to assign a hotkey.";
+            noticeTicks_ = 90;
+            repaint();
+            return;
+        }
+        auto name = key.startsWith("stock:") ? key.substring(6) : key;
+        if (name.containsChar('/')) name = name.fromLastOccurrenceOf("/", false, false);
+        bindHotkeyForPreset(key, name);
+    };
 
     presetBox_.setColour(juce::ComboBox::backgroundColourId, juce::Colour(0xff242b38));
     presetBox_.setColour(juce::ComboBox::textColourId, kTextPrimary);
@@ -565,7 +611,7 @@ TubForgeMainView::TubForgeMainView(TubForgeAudioProcessor& p)
         auto mode = tubforge::TargetMode::Auto;
         if (id == 2) mode = tubforge::TargetMode::FullMix;
         else if (id == 3) mode = tubforge::TargetMode::IsolatedAmp;
-        processor_.startCapture(mode, engineModeBox_.getSelectedId() == 2);
+        processor_.startCapture(mode, engineModeBox_.getSelectedId() == 2, captureMatchLevel_.getToggleState());
     };
 
     addChildComponent(origin_);
@@ -683,6 +729,8 @@ TubForgeMainView::TubForgeMainView(TubForgeAudioProcessor& p)
     addChildComponent(reverbPanel_);
     addChildComponent(capturesPanel_);
     capturesPanel_.onRetrain = [this](const juce::String& name) { processor_.startRetrain(name); };
+    capturesPanel_.onSetHotkey = [this](const juce::String& key, const juce::String& name) { bindHotkeyForPreset(key, name); };
+    capturesPanel_.hotkeyBadge = [this](const juce::String& key) { return tubforge::PresetHotkeys::formatBadge(hotkeys_.getForPreset(key)); };
     capturesPanel_.onLoad = [this](const juce::String& key) {
         if(processor_.loadPresetByName(key)) showTab(kRigTab);
     };
@@ -871,14 +919,107 @@ void TubForgeMainView::refreshUpdatesButton()
                                 : "Update check: once a day, can be turned off");
 }
 
-bool TubForgeMainView::keyPressed(const juce::KeyPress& key)
+void TubForgeMainView::parentHierarchyChanged()
 {
-    if(matching_ && key==juce::KeyPress('v',juce::ModifierKeys::commandModifier,0))
+    auto* top = getTopLevelComponent();
+    if (top == hotkeyHost_.getComponent()) return;
+    if (auto* prev = hotkeyHost_.getComponent())
+        prev->removeKeyListener(this);
+    hotkeyHost_ = top;
+    if (top != nullptr)
+        top->addKeyListener(this);
+}
+
+void TubForgeMainView::bakeCurrentPresetLevel()
+{
+    juce::String msg;
+    processor_.applyMatchedLevelToCurrentPreset(msg);
+    gearNotice_ = msg;
+    noticeTicks_ = 120;
+    repaint();
+}
+
+void TubForgeMainView::bindHotkeyForPreset(const juce::String& presetKey, const juce::String& displayName)
+{
+    const auto current = hotkeys_.getForPreset(presetKey);
+    juce::Component::SafePointer<TubForgeMainView> safe(this);
+    tubforge::PresetHotkeys::launchBindDialog(this, displayName, current,
+        [safe, presetKey, displayName](bool accepted, const juce::String& newDesc) {
+            if (!accepted || safe == nullptr) return;
+            const auto replaced = safe->hotkeys_.setForPreset(presetKey, newDesc);
+            if (newDesc.isEmpty())
+                safe->gearNotice_ = "Cleared hotkey for " + displayName + ".";
+            else
+            {
+                const auto badge = tubforge::PresetHotkeys::formatBadge(newDesc);
+                safe->gearNotice_ = "Hotkey [" + badge + "] assigned to " + displayName
+                                  + (replaced.isNotEmpty() ? " (moved from previous preset)." : ".");
+            }
+            safe->noticeTicks_ = 120;
+            safe->presetNames_.clear(); // force combo item badges to rebuild
+            safe->refreshPresetList();
+            if (safe->capturesPanel_.isVisible()) safe->capturesPanel_.refresh();
+            safe->repaint();
+        });
+}
+
+bool TubForgeMainView::handleGlobalHotkey(const juce::KeyPress& key)
+{
+    if (juce::ModalComponentManager::getInstance()->getNumModalComponents() > 0)
+        return false;
+    if (dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr)
+        return false;
+
+    if (matching_ && key == juce::KeyPress('v', juce::ModifierKeys::commandModifier, 0))
     {
         pasteSong_.triggerClick();
         return true;
     }
+
+    const auto targetKey = hotkeys_.findPresetForKey(key);
+    if (targetKey.isNotEmpty())
+    {
+        if (processor_.loadPresetByName(targetKey))
+        {
+            const auto badge = tubforge::PresetHotkeys::formatBadge(hotkeys_.getForPreset(targetKey));
+            auto label = targetKey.startsWith("stock:") ? targetKey.substring(6) : targetKey;
+            if (label.containsChar('/')) label = label.fromLastOccurrenceOf("/", false, false);
+            gearNotice_ = "Hotkey [" + badge + "] -> " + label;
+            noticeTicks_ = 80;
+            refreshPresetList();
+            repaint();
+            return true;
+        }
+    }
+
+    if (hotkeys_.isPrevKey(key) || hotkeys_.isNextKey(key))
+    {
+        refreshPresetList();
+        if (!presetNames_.isEmpty())
+        {
+            const int cur = presetNames_.indexOf(processor_.getCurrentPresetName());
+            const int dir = hotkeys_.isNextKey(key) ? 1 : -1;
+            const int next = (cur < 0) ? (dir > 0 ? 0 : presetNames_.size() - 1)
+                                       : (cur + dir + presetNames_.size()) % presetNames_.size();
+            if (processor_.loadPresetByName(presetNames_[next]))
+            {
+                refreshPresetList();
+                repaint();
+                return true;
+            }
+        }
+    }
     return false;
+}
+
+bool TubForgeMainView::keyPressed(const juce::KeyPress& key)
+{
+    return handleGlobalHotkey(key);
+}
+
+bool TubForgeMainView::keyPressed(const juce::KeyPress& key, juce::Component*)
+{
+    return handleGlobalHotkey(key);
 }
 
 void TubForgeMainView::setParam(const juce::String& id,float v)
@@ -1455,6 +1596,8 @@ void TubForgeMainView::refreshRig()
 
 TubForgeMainView::~TubForgeMainView()
 {
+    if (auto* prev = hotkeyHost_.getComponent())
+        prev->removeKeyListener(this);
     stopTimer();
     setLookAndFeel(nullptr);
 }
@@ -1518,13 +1661,22 @@ void TubForgeMainView::refreshPresetList()
         for (const auto& e : entries)
         {
             if (group!=e.section) { group=e.section; presetBox_.addSectionHeading(group); }
-            presetBox_.addItem(e.name,id++);
+            const auto badge = tubforge::PresetHotkeys::formatBadge(hotkeys_.getForPreset(e.presetKey));
+            presetBox_.addItem(badge.isNotEmpty() ? (e.name + "  [" + badge + "]") : e.name, id++);
         }
         if(capturesPanel_.isVisible()) capturesPanel_.refresh();
     }
     const int want = presetNames_.indexOf(current);
     if (want+1 != presetBox_.getSelectedId())
         presetBox_.setSelectedId(want+1, juce::dontSendNotification);
+    const auto curBadge = current.isNotEmpty() ? tubforge::PresetHotkeys::formatBadge(hotkeys_.getForPreset(current)) : juce::String();
+    presetHotkeyBtn_.setButtonText(curBadge.isNotEmpty() ? curBadge : "Key");
+    presetHotkeyBtn_.setColour(juce::TextButton::textColourOffId, curBadge.isNotEmpty() ? kAccentCyan : kTextPrimary);
+    const float offDb = processor_.getLevelMatchOffsetDb();
+    levelMatchToggle_.setTooltip(
+        "Automatically matches the output volume of all presets (stock and personal) so they stay roughly the same loudness when switching"
+        + (std::abs(offDb) >= 0.1f ? juce::String(" (current preset trim: ") + (offDb >= 0 ? "+" : "") + juce::String(offDb, 1) + " dB)" : juce::String())
+        + ". Manual Output / OUT volume controls still work normally.");
 }
 
 void TubForgeMainView::timerCallback()
@@ -1837,7 +1989,7 @@ void TubForgeMainView::resized()
     programBar_.setBounds(16,58,437,26);
     library_.setBounds(759,58,105,26);
     library_.setButtonText(libraryOpen_?"Back to rig":"Library");
-    if(!libraryOpen_) library_.setBounds(350,126,103,28);
+    if(!libraryOpen_) library_.setBounds(383,126,70,28);
     capturesPanel_.setVisible(libraryOpen_);
     capturesPanel_.setBounds(0,90,880,638+dy);
     if(libraryOpen_) capturesPanel_.toFront(false);
@@ -1851,13 +2003,15 @@ void TubForgeMainView::resized()
     const bool limiting=edit&&block_==RigCard::Limiter;
     const bool input=main&&(matching_||amp);
     gateShown_=!input;
-    place(match_,main,16,126,182,28);
+    place(match_,main,16,126,116,28);
     match_.setButtonText(matching_?"Close match":"Match song");
-    place(presetBox_,main,16,91,254,29);
-    place(voiceBox_,main,275,91,92,29);
-    place(stereoBtn_,main,372,91,81,29);
-    place(loadPresetBtn_,main,204,126,67,28);
-    place(savePresetBtn_,main,277,126,67,28);
+    place(presetBox_,main,16,91,224,29);
+    place(presetHotkeyBtn_,main,244,91,44,29);
+    place(voiceBox_,main,292,91,82,29);
+    place(stereoBtn_,main,378,91,75,29);
+    place(loadPresetBtn_,main,137,126,50,28);
+    place(savePresetBtn_,main,192,126,50,28);
+    place(levelMatchToggle_,main,250,126,126,28);
     place(spectrumDisplay_,main,463,56,403,101);
     rigLabel_.setVisible(false);
     limiterToggle_.setVisible(false);
@@ -1961,6 +2115,8 @@ void TubForgeMainView::resized()
     place(songStrip_,matching_,16,482+dy,848,92);
     place(engineModeBox_,matching_,16,590+dy,370,38);
     place(captureBtn_,matching_,396,590+dy,468,38);
+    place(captureMatchLevel_,matching_,16,638+dy,370,28);
+    place(captureSaveLevelBtn_,matching_,396,638+dy,240,28);
     if (matching_) captureBtn_.setTooltip("Search amp and cabinet pairs, test a drive, train on your DI, then refine EQ.");
     auto knob=[&](int i,int count,juce::Slider& s,juce::Label& l,bool show,int top) {
         int width=828/count;
