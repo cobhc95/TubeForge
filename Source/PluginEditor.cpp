@@ -554,6 +554,18 @@ TubForgeMainView::TubForgeMainView(TubForgeAudioProcessor& p)
     levelMatchToggle_.setTooltip("Automatically matches the output volume of all presets (stock and personal) so they sound roughly the same loudness when switching. Manual Output / OUT volume controls still work normally.");
     levelMatchAtt_ = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
         processor_.apvts, "levelMatch", levelMatchToggle_);
+    levelMatchToggle_.onClick = [this] {
+        const bool on = levelMatchToggle_.getToggleState();
+        const float offDb = processor_.getLevelMatchOffsetDb();
+        if (on)
+            gearNotice_ = std::abs(offDb) >= 0.2f
+                ? ("Match level ON (" + juce::String(offDb >= 0 ? "+" : "") + juce::String(offDb, 1) + " dB trim on this preset)")
+                : "Match level ON (this preset already matches stock level)";
+        else
+            gearNotice_ = "Match level OFF (raw preset level)";
+        noticeTicks_ = 90;
+        repaint();
+    };
 
     presetHotkeyBtn_.setTooltip("Assign a keyboard shortcut to the current preset (stock or personal). Alt+Left / Alt+Right steps through presets.");
     presetHotkeyBtn_.onClick = [this] {

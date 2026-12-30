@@ -58,7 +58,7 @@ Every GitHub release ships **three assets**:
 
 - **Setup (`TubeForge-Setup.exe`)**: Reuses an already-installed Runtime 3 automatically. If missing, it first looks for `TubeForge-Runtime-3.zip` in the same folder as Setup (offline install). Only if neither is found does Setup download Runtime 3 from GitHub and verify its pinned SHA-256 checksum before extracting.
 - **Portable Standalone (`TubeForge-Standalone.zip`)**: Lets you play all stock amps and presets immediately. On launch, if Runtime 3 is not installed yet, it checks for `TubeForge-Runtime-3.zip` beside `TubeForge.exe` (offering one-click offline setup) or offers to download and SHA-256-verify Runtime 3 from GitHub so **Match Song** and neural training are ready.
-- **Updating from 0.2.0–0.2.5 to 0.2.6**: 0.2.6 reuses the same **Runtime 3**. Close your DAW and TubeForge, then run the new Setup. Your custom presets, imports, and `Documents\TubeForge` library are preserved.
+- **Updating from 0.2.0–0.2.6 to 0.2.7**: 0.2.7 reuses the same **Runtime 3**. Close your DAW and TubeForge, then run the new Setup. Your custom presets, imports, and `Documents\TubeForge` library are preserved.
 
 ### First-time launch
 

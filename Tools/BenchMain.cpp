@@ -163,12 +163,66 @@ static int runStateTest(char** argv)
 
 int main(int argc, char** argv)
 {
-    if (argc < 3 || (argc < 4 && juce::String(argv[1]) != "--reverb-test" && juce::String(argv[1]) != "--hotkey-test"))
+    if (argc < 3 || (argc < 4 && juce::String(argv[1]) != "--reverb-test" && juce::String(argv[1]) != "--hotkey-test" && juce::String(argv[1]) != "--level-match-test"))
     {
         std::cout << "usage: TubForgeBench preset.tubforge di.wav out.wav [block] [gateDb] [cab] [passes]\n";
         return 2;
     }
     juce::ScopedJuceInitialiser_GUI juceInit;
+    if (juce::String(argv[1]) == "--level-match-test")
+    {
+        TubForgeAudioProcessor p;
+        p.setPlayConfigDetails(2, 2, 48000, 128);
+        p.prepareToPlay(48000, 128);
+        if (!p.loadProfileFromFile(juce::File(juce::String(argv[2])))) return 101;
+        auto measureRms = [&]() -> float {
+            juce::AudioBuffer<float> buf(2, 128);
+            juce::MidiBuffer midi;
+            double sq = 0.0;
+            int cnt = 0;
+            for (int b = 0; b < 60; ++b)
+            {
+                for (int i = 0; i < 128; ++i)
+                {
+                    const double t = (b * 128 + i) / 48000.0;
+                    const float x = static_cast<float>(0.05 * (std::sin(2.0 * 3.14159265 * 110.0 * t)
+                                                             + 0.6 * std::sin(2.0 * 3.14159265 * 220.0 * t)
+                                                             + 0.4 * std::sin(2.0 * 3.14159265 * 330.0 * t)));
+                    buf.setSample(0, i, x);
+                    buf.setSample(1, i, x);
+                }
+                p.processBlock(buf, midi);
+                if (b >= 10)
+                    for (int i = 0; i < 128; ++i) { const float y = buf.getSample(0, i); sq += double(y) * y; ++cnt; }
+            }
+            return static_cast<float>(std::sqrt(sq / std::max(1, cnt) + 1e-18));
+        };
+        auto setLm = [&](bool on) {
+            auto* q = p.apvts.getParameter("levelMatch");
+            q->setValueNotifyingHost(on ? 1.0f : 0.0f);
+        };
+        setLm(false); const float rOff = measureRms();
+        setLm(true);  const float rOn  = measureRms();
+        const float delta1 = 20.0f * std::log10((rOn + 1e-9f) / (rOff + 1e-9f));
+        // Simulate restoring an older DAW/Standalone state that had NO matchedOutputGain stored
+        juce::MemoryBlock state;
+        p.getStateInformation(state);
+        auto xml = juce::AudioProcessor::getXmlFromBinary(state.getData(), int(state.getSize()));
+        if (!xml) return 102;
+        auto parsed = juce::JSON::parse(xml->getStringAttribute("tubforgeProfileJson"));
+        if (auto* obj = parsed.getDynamicObject()) obj->removeProperty("matchedOutputGain");
+        xml->setAttribute("tubforgeProfileJson", juce::JSON::toString(parsed, true));
+        juce::MemoryBlock legacyState;
+        juce::AudioProcessor::copyXmlToBinary(*xml, legacyState);
+        TubForgeAudioProcessor p2;
+        p2.setPlayConfigDetails(2, 2, 48000, 128);
+        p2.prepareToPlay(48000, 128);
+        p2.setStateInformation(legacyState.getData(), int(legacyState.getSize()));
+        const float trimLegacy = p2.getLevelMatchOffsetDb();
+        std::cout << "Live toggle delta=" << delta1 << " dB, restored-legacy trim=" << trimLegacy << " dB\n";
+        if (std::abs(delta1) < 1.0f || std::abs(delta1 - trimLegacy) > 0.25f) return 103;
+        return 0;
+    }
     if (juce::String(argv[1]) == "--hotkey-test")
     {
         tubforge::PresetHotkeys hk;

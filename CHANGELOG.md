@@ -1,5 +1,13 @@
 # TubeForge changelog
 
+## 0.2.7
+
+- **Fix Master `Match level` Toggle Across All Load Paths:**
+  - Calibrate `matchedOutputGain` when restoring saved DAW/Standalone sessions (`setStateInformation`), loading Programs (`loadProgram`), browsing unmatched amps (`playAmpUnmatched`), and loading custom Cabinet IRs (`loadCustomCabIrFile`), fixing cases where toggling **Match level** had no audible effect on reopened projects.
+  - Push updated `params_` to the audio engine when switching stereo voices (`Average` / `Left` / `Right`) via `voiceCabDirty_`.
+  - Upgrade the level-matching calibration probe to a 4-chord realistic decaying guitar-string probe (`-28.4 dBFS` active DI) with full `cabLow`/`cabHigh`/`cabLevel` and 32-band Match EQ awareness — tightening all 7 stock presets into a **1.99 dB** spread (and matching *Metallica – Master of Puppets* cleanly into the stock bank).
+  - Show an immediate status notice with the exact applied dB trim whenever **Match level** is toggled.
+
 ## 0.2.6
 
 - **Master Preset Level Matching:** Add a **Match level** toggle (enabled by default, with explanatory tooltip) that automatically aligns the output loudness across all stock and personal presets (including Mono, Left/Right voices, and Stereo Dual-Rig) while keeping manual `Output` and `OUT` volume controls working normally. Also adds a capture-time **Match output to stock presets** option and an in-panel **Match & overwrite current preset** action in **Match song**.

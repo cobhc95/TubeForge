@@ -261,10 +261,13 @@ private:
     bool rightCustomized_ = false;
     std::array<std::atomic<float>*, 10> ampRefs_ {}, ampRefsR_ {}; // the amp's knobs, in UserToneControls order (looked up once)
     std::atomic<float>* levelMatchRef_ = nullptr;
+    float calibrateChannelOutputGain(const tubforge::AmpCaptureProfile& prof, int channel) const;
     static float calibratePresetOutputGain(const tubforge::AmpCaptureProfile& prof, int driveModel,
                                            float pedalGain, float pedalTone, float pedalLevel,
                                            const std::array<float, 6>& eqDb,
-                                           const std::array<float, 32>* eq32Db = nullptr);
+                                           const std::array<float, 32>* eq32Db = nullptr,
+                                           float cabLowHz = 20.0f, float cabHighHz = 20000.0f,
+                                           float cabLevelDb = 0.0f);
     tubforge::UserToneControls lastControls_, lastControlsR_;      // what each amp engine was last given
     std::atomic<float> presetGateRange_ { 0.0f };               // Smart Gate range the loaded capture asks for (0 = standard)
 

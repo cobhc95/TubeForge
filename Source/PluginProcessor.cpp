@@ -305,6 +305,7 @@ void TubForgeAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
         {
             voiceCabDirty_.store(false);
             ampEngine_.setCabinet(activeProfile_,rig_.eq);
+            ampEngine_.setParams(activeProfile_.params);
             lastEq_=rig_.eq;
         }
     }
@@ -315,6 +316,7 @@ void TubForgeAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
         {
             voiceCabDirtyR_.store(false);
             ampEngineR_.setCabinet(activeProfileR_,rigR_.eq);
+            ampEngineR_.setParams(activeProfileR_.params);
             lastEqR_=rigR_.eq;
         }
     }
@@ -2408,6 +2410,7 @@ void TubForgeAudioProcessor::playAmpUnmatched(const juce::File& nam, const juce:
         p.params.outputGain = calibrateOutputGain(p);
         if (shuttingDown_.load()) return;
         tubforge::fitCabToRate(p, hostRate_.load());
+        p.params.matchedOutputGain = calibrateChannelOutputGain(p, channel);
         {
             std::lock_guard<std::mutex> lock(profileMutex_);
             if (channel == 1)
@@ -2737,35 +2740,13 @@ bool TubForgeAudioProcessor::loadProfileFromFile(const juce::File& file)
         }
     }
     tubforge::fitCabToRate(loaded, hostRate_.load());
-    {
-        const int drv = driveOn_->load() > 0.5f ? juce::roundToInt(rig_.refs[0]->load()) : 0;
-        const float pg = rig_.refs[1]->load(), pt = rig_.refs[2]->load(), pl = rig_.refs[3]->load();
-        std::array<float, 6> eqDb {};
-        std::array<float, 32> eq32Db {};
-        const bool eqActive = rig_.refs[7]->load() > 0.5f;
-        if (eqActive)
-        {
-            for (size_t i = 0; i < 6; ++i) eqDb[i] = rig_.refs[8 + i]->load();
-            for (size_t i = 0; i < 32; ++i) eq32Db[i] = rig_.eq32Refs[i] ? rig_.eq32Refs[i]->load() : 0.0f;
-        }
-        loaded.params.matchedOutputGain = calibratePresetOutputGain(loaded, drv, pg, pt, pl, eqDb, eqActive ? &eq32Db : nullptr);
-    }
+    loaded.params.matchedOutputGain = calibrateChannelOutputGain(loaded, 0);
     tubforge::AmpCaptureProfile loadedR = loaded;
     bool customR = false;
     if (parsed.hasProperty("rightProfile") && jsonToProfile(parsed["rightProfile"], loadedR))
     {
         tubforge::fitCabToRate(loadedR, hostRate_.load());
-        const int drvR = driveOnR_->load() > 0.5f ? juce::roundToInt(rigR_.refs[0]->load()) : 0;
-        const float pgR = rigR_.refs[1]->load(), ptR = rigR_.refs[2]->load(), plR = rigR_.refs[3]->load();
-        std::array<float, 6> eqDbR {};
-        std::array<float, 32> eq32DbR {};
-        const bool eqActiveR = rigR_.refs[7]->load() > 0.5f;
-        if (eqActiveR)
-        {
-            for (size_t i = 0; i < 6; ++i) eqDbR[i] = rigR_.refs[8 + i]->load();
-            for (size_t i = 0; i < 32; ++i) eq32DbR[i] = rigR_.eq32Refs[i] ? rigR_.eq32Refs[i]->load() : 0.0f;
-        }
-        loadedR.params.matchedOutputGain = calibratePresetOutputGain(loadedR, drvR, pgR, ptR, plR, eqDbR, eqActiveR ? &eq32DbR : nullptr);
+        loadedR.params.matchedOutputGain = calibrateChannelOutputGain(loadedR, 1);
         customR = true;
     }
     {
@@ -2801,36 +2782,121 @@ bool TubForgeAudioProcessor::loadProfileFromFile(const juce::File& file)
     return true;
 }
 
+float TubForgeAudioProcessor::calibrateChannelOutputGain(const tubforge::AmpCaptureProfile& prof, int channel) const
+{
+    const auto& rfx = (channel == 1) ? rigR_ : rig_;
+    const bool dOn = (channel == 1 ? driveOnR_->load() : driveOn_->load()) > 0.5f;
+    const int drv = dOn ? juce::roundToInt(rfx.refs[0]->load()) : 0;
+    const float pg = rfx.refs[1]->load(), pt = rfx.refs[2]->load(), pl = rfx.refs[3]->load();
+    const float cabLowHz = rfx.refs[4]->load(), cabHighHz = rfx.refs[5]->load(), cabLevelDb = rfx.refs[6]->load();
+    std::array<float, 6> eqDb {};
+    std::array<float, 32> eq32Db {};
+    const bool eqActive = rfx.refs[7]->load() > 0.5f;
+    if (eqActive)
+    {
+        for (size_t i = 0; i < 6; ++i) eqDb[i] = rfx.refs[8 + i]->load();
+        for (size_t i = 0; i < 32; ++i) eq32Db[i] = rfx.eq32Refs[i] ? rfx.eq32Refs[i]->load() : 0.0f;
+    }
+    return calibratePresetOutputGain(prof, drv, pg, pt, pl, eqDb, eqActive ? &eq32Db : nullptr,
+                                     cabLowHz, cabHighHz, cabLevelDb);
+}
+
 float TubForgeAudioProcessor::calibratePresetOutputGain(const tubforge::AmpCaptureProfile& prof, int driveModel,
                                                         float pedalGain, float pedalTone, float pedalLevel,
                                                         const std::array<float, 6>& eqDb,
-                                                        const std::array<float, 32>* eq32Db)
+                                                        const std::array<float, 32>* eq32Db,
+                                                        float cabLowHz, float cabHighHz, float cabLevelDb)
 {
     const float baseGain = prof.params.outputGain > 1e-6f ? prof.params.outputGain : 1.0f;
     if (!prof.valid && !prof.useOfficialNam)
         return baseGain;
 
     constexpr double kSr = 48000.0;
-    constexpr int kTotal = 19200; // 400 ms (4 power chords x 100 ms): full-spectrum guitar DI probe
-    constexpr int kSkip = 2400;   // skip 50 ms startup transient
-    constexpr float kStockMatchOutRms = 0.205f;
+    constexpr int kSrI = 48000;
+    constexpr int kChordLen = kSrI / 4;          // 250 ms per chord x 4 chords = 1.0 s total (~100 ms compute on AVX2)
+    constexpr int kTotal = kChordLen * 4;
+    constexpr float kStockMatchDiRms = 0.038f;   // realistic humbucker DI RMS (~ -28.4 dBFS RMS, ~ -11.6 dBFS peak)
+    constexpr float kStockMatchOutRms = 0.195f;  // target active RMS before outputDb (-2.5 dB -> ~ -16.6 dBFS stock mean)
 
+    // 4 distinct chords across the neck (E5, A5, G5, D5) with realistic frequency-dependent guitar-string
+    // harmonic decay (high harmonics decay faster than fundamentals) so saturated, crunch, and articulated
+    // presets calibrate to the same perceived playing loudness.
+    std::vector<float> buf(static_cast<size_t>(kTotal), 0.0f);
+    static constexpr double kChords[4][4] = {
+        {  82.41, 123.47, 164.81, 246.94 },
+        { 110.00, 164.81, 220.00, 329.63 },
+        {  98.00, 146.83, 196.00, 293.66 },
+        { 146.83, 220.00, 293.66, 440.00 }
+    };
+    constexpr double kTwoPi = 6.28318530717958647692;
+    for (int ci = 0; ci < 4; ++ci)
+    {
+        const int s0 = ci * kChordLen;
+        const int m = std::min(kChordLen + kSrI / 12, kTotal - s0);
+        for (int i = 0; i < m; ++i)
+        {
+            const double t = static_cast<double>(i) / kSr;
+            const double atk = std::min(1.0, t / 0.002);
+            double v = 0.0;
+            for (int ni = 0; ni < 4; ++ni)
+            {
+                const double freq = kChords[ci][ni];
+                const double phase = 0.7 * ni;
+                for (int h = 1; h <= 20; ++h)
+                {
+                    const double fh = freq * h;
+                    if (fh > 5500.0) break;
+                    const double tau = 0.28 / (1.0 + 0.14 * (h - 1));
+                    const double amp = 1.0 / std::pow(static_cast<double>(h), 0.75);
+                    v += amp * std::sin(kTwoPi * fh * t + phase * h) * std::exp(-t / tau);
+                }
+            }
+            buf[static_cast<size_t>(s0 + i)] += static_cast<float>(v * atk);
+        }
+    }
+    double xss = 0.0;
+    for (const float v : buf) xss += static_cast<double>(v) * v;
+    const float xRms = static_cast<float>(std::sqrt(xss / static_cast<double>(kTotal)));
+    const float normK = xRms > 1e-6f ? (kStockMatchDiRms / xRms) : 1.0f;
+
+    tubforge::DriveStage drv;
+    drv.set(kSr, driveModel, pedalGain, pedalTone, pedalLevel);
+    if (driveModel > 0)
+        for (auto& s : buf) s = drv.process(s * normK);
+    else
+        for (auto& s : buf) s *= normK;
+
+    auto eng = std::make_unique<tubforge::TubeAmpEngine>();
+    eng->prepare(kSr);
     tubforge::AmpCaptureProfile probe = prof;
     probe.params.matchedOutputGain = 0.0f;
     tubforge::fitCabToRate(probe, kSr);
-
-    tubforge::TubeAmpEngine eng;
-    eng.prepare(kSr);
-    eng.setProfile(probe);
+    eng->setProfile(probe);
     tubforge::UserToneControls ctrl;
     ctrl.gateDb = -90.0f;
     ctrl.outputDb = 0.0f;
     ctrl.cabEnabled = true;
     ctrl.levelMatch = false;
-    eng.setUserControls(ctrl);
+    eng->setUserControls(ctrl);
+    for (int pos = 0; pos < kTotal; pos += 512)
+        eng->processBlock(buf.data() + pos, buf.data() + pos, std::min(512, kTotal - pos));
 
-    tubforge::DriveStage drv;
-    drv.set(kSr, driveModel, pedalGain, pedalTone, pedalLevel);
+    tubforge::Biquad cabLo, cabHi;
+    const bool useCabLo = cabLowHz > 20.5f;
+    const bool useCabHi = cabHighHz < 19950.0f;
+    if (useCabLo) cabLo.setHighPass(kSr, cabLowHz);
+    if (useCabHi) cabHi.setLowPass(kSr, std::min(0.46 * kSr, static_cast<double>(cabHighHz)));
+    const float cabGain = std::pow(10.0f, cabLevelDb * 0.05f);
+    if (useCabLo || useCabHi || std::abs(cabLevelDb) >= 0.05f)
+    {
+        for (auto& s : buf)
+        {
+            if (useCabLo) s = cabLo.process(s);
+            if (useCabHi) s = cabHi.process(s);
+            s *= cabGain;
+        }
+    }
+
     std::array<tubforge::Biquad, 6> eq {};
     constexpr double kEqHz[6] = { 100.0, 250.0, 800.0, 2000.0, 5000.0, 8000.0 };
     bool anyEq = false;
@@ -2842,6 +2908,13 @@ float TubForgeAudioProcessor::calibratePresetOutputGain(const tubforge::AmpCaptu
             anyEq = true;
         }
     }
+    if (anyEq)
+    {
+        for (auto& s : buf)
+            for (size_t i = 0; i < 6; ++i)
+                if (std::abs(eqDb[i]) >= 0.05f) s = eq[i].process(s);
+    }
+
     std::array<tubforge::Biquad, 32> eq32 {};
     std::array<int, 32> eq32Active {};
     int eq32ActiveCount = 0;
@@ -2858,52 +2931,6 @@ float TubForgeAudioProcessor::calibratePresetOutputGain(const tubforge::AmpCaptu
             }
         }
     }
-
-    // Build 4-chord full-spectrum electric guitar DI probe (E5, A5, G5, D5) matching real humbucker DI
-    // spectral balance (100 Hz..5.5 kHz) and RMS (-28.4 dBFS) so cab resonances & pre-HPFs average out.
-    std::vector<float> buf(static_cast<size_t>(kTotal), 0.0f);
-    constexpr double kTwoPi = 6.28318530717958647692;
-    constexpr double kChords[4][3] = {
-        {  82.41, 123.47, 164.81 }, // E5
-        { 110.00, 164.81, 220.00 }, // A5
-        {  98.00, 146.83, 196.00 }, // G5
-        { 146.83, 220.00, 293.66 }  // D5
-    };
-    constexpr int kChordLen = kTotal / 4;
-    for (int i = 0; i < kTotal; ++i)
-    {
-        const int c = std::min(3, i / kChordLen);
-        const int local = i - c * kChordLen;
-        const double t = static_cast<double>(i) / kSr;
-        const double tl = static_cast<double>(local) / kSr;
-        const double pick = 0.55 + 1.45 * std::exp(-tl / 0.018);
-        const double env = pick * std::exp(-tl / 0.22);
-        double s = 0.0;
-        for (int n = 0; n < 3; ++n)
-        {
-            const double f0 = kChords[c][n];
-            for (int h = 1; h <= 20; ++h)
-            {
-                const double fh = f0 * h;
-                if (fh > 5500.0) break;
-                const double amp = 1.0 / std::pow(static_cast<double>(h), 0.92);
-                const double phase = 0.73 * h + 1.9 * n + 0.4 * c;
-                s += amp * std::sin(kTwoPi * fh * t + phase);
-            }
-        }
-        buf[static_cast<size_t>(i)] = static_cast<float>(0.012 * env * s);
-    }
-    if (driveModel > 0)
-        for (auto& s : buf) s = drv.process(s);
-
-    eng.processBlock(buf.data(), buf.data(), kTotal);
-
-    if (anyEq)
-    {
-        for (auto& s : buf)
-            for (size_t i = 0; i < 6; ++i)
-                if (std::abs(eqDb[i]) >= 0.05f) s = eq[i].process(s);
-    }
     if (eq32ActiveCount > 0)
     {
         for (auto& s : buf)
@@ -2911,19 +2938,18 @@ float TubForgeAudioProcessor::calibratePresetOutputGain(const tubforge::AmpCaptu
                 s = eq32[static_cast<size_t>(eq32Active[static_cast<size_t>(k)])].process(s);
     }
 
-    // Band-limit RMS measurement to 100 Hz..4.2 kHz (core perceived guitar body/presence band)
-    // so sub-bass rumble or un-cut 5-16 kHz air bands do not skew loudness matching.
-    tubforge::Biquad measHpf, measLpf;
+    // Measure RMS >100 Hz (so sub-bass rumble does not skew perceived guitar loudness)
+    tubforge::Biquad measHpf;
     measHpf.setHighPass(kSr, 100.0, 0.7071);
-    measLpf.setLowPass(kSr, 4200.0, 0.7071);
+    const int i0 = kSrI / 16, i1 = kTotal - kSrI / 24;
     double sumSq = 0.0;
-    for (int i = 0; i < kTotal; ++i)
+    for (int i = 0; i < i1; ++i)
     {
-        const double y = static_cast<double>(measLpf.process(measHpf.process(buf[static_cast<size_t>(i)])));
-        if (i >= kSkip && std::isfinite(y))
+        const double y = static_cast<double>(measHpf.process(buf[static_cast<size_t>(i)]));
+        if (i >= i0 && std::isfinite(y))
             sumSq += y * y;
     }
-    const double rms = std::sqrt(sumSq / static_cast<double>(kTotal - kSkip) + 1e-12);
+    const double rms = std::sqrt(sumSq / static_cast<double>(std::max(1, i1 - i0)) + 1e-12);
     if (rms < 1e-5)
         return baseGain;
 
@@ -2947,17 +2973,7 @@ bool TubForgeAudioProcessor::applyMatchedLevelToCurrentPreset(juce::String& outM
         outMessage = "Load a preset first.";
         return false;
     }
-    const int drv = driveOn_->load() > 0.5f ? juce::roundToInt(rig_.refs[0]->load()) : 0;
-    const float pg = rig_.refs[1]->load(), pt = rig_.refs[2]->load(), pl = rig_.refs[3]->load();
-    std::array<float, 6> eqDb {};
-    std::array<float, 32> eq32Db {};
-    const bool eqActive = rig_.refs[7]->load() > 0.5f;
-    if (eqActive)
-    {
-        for (size_t i = 0; i < 6; ++i) eqDb[i] = rig_.refs[8 + i]->load();
-        for (size_t i = 0; i < 32; ++i) eq32Db[i] = rig_.eq32Refs[i] ? rig_.eq32Refs[i]->load() : 0.0f;
-    }
-    const float matched = calibratePresetOutputGain(prof, drv, pg, pt, pl, eqDb, eqActive ? &eq32Db : nullptr);
+    const float matched = calibrateChannelOutputGain(prof, 0);
     const float prev = prof.params.outputGain > 1e-6f ? prof.params.outputGain : 1.0f;
     const float shiftDb = juce::Decibels::gainToDecibels(matched / prev);
     prof.params.outputGain = matched;
@@ -3049,6 +3065,7 @@ bool TubForgeAudioProcessor::loadCustomCabIrFile(const juce::File& file, int cha
         const auto dir=getUserCabinetsDirectory();
         targetProf.cabModelName = (file.isAChildOf(dir) ? gearName(file,dir) : file.getFileNameWithoutExtension()).toStdString();
         tubforge::fitCabToRate(targetProf, hostRate_.load());
+        targetProf.params.matchedOutputGain = calibrateChannelOutputGain(targetProf, channel);
         if (channel == 1) rightCustomized_ = true;
         else if (!isStereoMode() && !rightCustomized_) activeProfileR_ = activeProfile_;
     }
@@ -3145,11 +3162,13 @@ void TubForgeAudioProcessor::setStateInformation(const void* data, int sizeInByt
             if (jsonToProfile(juce::JSON::parse(profileJson), loaded))
             {
                 tubforge::fitCabToRate(loaded, hostRate_.load());
+                loaded.params.matchedOutputGain = calibrateChannelOutputGain(loaded, 0);
                 tubforge::AmpCaptureProfile loadedR = loaded;
                 bool hasR = false;
                 if (profileJsonR.isNotEmpty() && jsonToProfile(juce::JSON::parse(profileJsonR), loadedR))
                 {
                     tubforge::fitCabToRate(loadedR, hostRate_.load());
+                    loadedR.params.matchedOutputGain = calibrateChannelOutputGain(loadedR, 1);
                     hasR = true;
                 }
                 {
@@ -3251,6 +3270,18 @@ bool TubForgeAudioProcessor::loadProgram(const juce::String& name)
             p->setValueNotifyingHost(v);
             p->endChangeGesture();
         }
+    // Recalibrate matchedOutputGain against the program's restored pedal/cab/EQ parameters
+    {
+        auto p0 = getActiveProfileCopy(0);
+        auto p1 = getActiveProfileCopy(1);
+        const float m0 = calibrateChannelOutputGain(p0, 0);
+        const float m1 = calibrateChannelOutputGain(p1, 1);
+        std::lock_guard<std::mutex> lock(profileMutex_);
+        activeProfile_.params.matchedOutputGain = m0;
+        activeProfileR_.params.matchedOutputGain = m1;
+        markProfileChanged(0);
+        markProfileChanged(1);
+    }
     tubforge::gateparams::loadLearned(*xml, smartGate_);
     for (auto* k : kProgramUiKeys)
     {
@@ -3390,10 +3421,15 @@ bool TubForgeAudioProcessor::applyVoiceToChannel(const tubforge::AmpCaptureProfi
         if (item.hasProperty("pedalGain"))  pg = float(item["pedalGain"]);
         if (item.hasProperty("pedalTone"))  pt = float(item["pedalTone"]);
         if (item.hasProperty("pedalLevel")) pl = float(item["pedalLevel"]);
+        float cabLo = rfx.refs[4]->load(), cabHi = rfx.refs[5]->load(), cabLvl = rfx.refs[6]->load();
+        if (item.hasProperty("cabLow"))  cabLo = float(item["cabLow"]);
+        if (item.hasProperty("cabHigh")) cabHi = float(item["cabHigh"]);
         std::array<float, 6> eqDb {};
         if (!hasVoiceEq32 && gains && gains->size() >= 6)
             for (int i = 0; i < 6; ++i) eqDb[size_t(i)] = juce::jlimit(-12.f, 12.f, float((*gains)[i]));
-        p.params.matchedOutputGain = calibratePresetOutputGain(p, drv, pg, pt, pl, eqDb, hasVoiceEq32 ? &p.matchedEq32 : nullptr);
+        p.params.matchedOutputGain = calibratePresetOutputGain(p, drv, pg, pt, pl, eqDb,
+                                                               hasVoiceEq32 ? &p.matchedEq32 : nullptr,
+                                                               cabLo, cabHi, cabLvl);
     }
 
     {
